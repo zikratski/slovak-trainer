@@ -1,0 +1,15 @@
+node_modules/
+dist/
+coverage/
+*.local
+.env*
+.claude/settings.local.json
+
+# Контент учебника и данные пользователя живут только в приватном репозитории
+*.pdf
+/content/
+/logs/
+/state/
+/reports/
+/source/
+analysis.json
