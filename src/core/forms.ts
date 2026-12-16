@@ -154,3 +154,16 @@ export function compareForms(
   }
   return { kind: 'other', message_sk: 'Toto je iný tvar toho istého slova.' };
 }
+
+/** Short Slovak name of a form key for statistics: 'aku.sg' → 'akuzatív', 'pres.1pl' → 'my'. */
+export function formLabel(key: string): string {
+  const { case: kase, number, gender, mood, person } = parseFormKey(key) ?? {};
+  if (person) return `„${PRONOUN_SK[`${person}${number}`]}“`;
+  const parts = [
+    mood && MOOD_SK[mood],
+    kase && CASE_SK[kase],
+    number === 'pl' && NUMBER_SK.pl,
+    gender && GENDER_SK[gender],
+  ].filter(Boolean);
+  return parts.join(', ') || key;
+}

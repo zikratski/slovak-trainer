@@ -19,6 +19,8 @@ export const LessonSchema = z.strictObject({
 
 export const CurriculumSchema = z.strictObject({
   textbooks: z.array(z.strictObject({ id, title: text })),
+  /** Names of the rule topics (Rule.topicId). */
+  topics: z.array(z.strictObject({ id, title_sk: text })).optional(),
   levels: z.array(z.strictObject({ id, lessons: z.array(LessonSchema) })),
   track,
 });
@@ -156,6 +158,10 @@ export const AttemptSchema = z.strictObject({
     )
     .optional(),
   hintUsed: z.boolean(),
+  /** Typed wrong by accident: counts as correct, `given` keeps what was typed. */
+  slip: z.literal(true).optional(),
+  /** How a correct answer felt, also when it did not count for FSRS. */
+  felt: z.enum(['hard', 'easy']).optional(),
   track,
 });
 

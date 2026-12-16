@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { check } from '../src/core/check';
+import { highlightMarks } from '../src/core/diff';
 import { exercise, lexicon, sentence } from './fixtures';
 
 const one = (given: string, ex = exercise()) => check(ex, [given], lexicon).gaps[0]!;
@@ -246,5 +247,15 @@ describe('viac medzier', () => {
     [['školu', 'skole', 'xyz'], 'wrong'],
   ])('%j gives the worst result: %s', (given, result) => {
     expect(check(ex, given, lexicon).result).toBe(result);
+  });
+});
+
+describe('highlightMarks', () => {
+  it('finds the letters in the original answer with capitals and punctuation', () => {
+    const ex = sentence(['Áno, „Žena“ číta.']);
+    const { expected, marks } = one('ano zena číta', ex);
+    const parts = highlightMarks(expected, marks!);
+    expect(parts.map((part) => part.text).join('')).toBe('Áno, „Žena“ číta.');
+    expect(parts.filter((part) => part.marked).map((part) => part.text)).toEqual(['Á', 'Ž']);
   });
 });

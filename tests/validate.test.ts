@@ -2,14 +2,29 @@ import { describe, expect, it } from 'vitest';
 import { validateContent } from '../src/core/validate';
 import { type Content, content, toFiles } from './fixtures';
 
+/** The sample has a single exercise, so the warning about missing levels is left out here. */
+const COVERAGE = /нет заданий уровня/;
+
 function issuesAfter(change: (c: Content) => void) {
   const c = content();
   change(c);
-  return validateContent(toFiles(c));
+  return validateContent(toFiles(c)).filter((issue) => !COVERAGE.test(issue.message));
 }
 
 it('accepts valid content', () => {
-  expect(validateContent(toFiles(content()))).toEqual([]);
+  expect(issuesAfter(() => {})).toEqual([]);
+});
+
+it('warns when a confirmed rule does not have exercises of every level', () => {
+  const coverage = (status: 'draft' | 'confirmed') => {
+    const c = content();
+    c.rules[0]!.status = status;
+    return validateContent(toFiles(c)).filter((issue) => COVERAGE.test(issue.message));
+  };
+  expect(coverage('confirmed')).toMatchObject([
+    { severity: 'warning', id: 'lok', message: 'нет заданий уровня 1, 3, 4' },
+  ]);
+  expect(coverage('draft')).toEqual([]);
 });
 
 describe('errors', () => {

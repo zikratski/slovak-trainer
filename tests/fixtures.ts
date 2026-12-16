@@ -92,6 +92,7 @@ const rule: Rule = {
 
 const curriculum: Curriculum = {
   textbooks: [],
+  topics: [{ id: 'case.lokal', title_sk: 'Lokál' }],
   levels: [
     {
       id: 'A1',

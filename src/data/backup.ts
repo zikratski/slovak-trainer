@@ -1,0 +1,72 @@
+import { z } from 'zod';
+import { AttemptSchema } from '../core/schema';
+import { type Snapshot, SnapshotSchema } from '../core/state';
+import {
+  getDeviceId,
+  getOpenedLessons,
+  getSession,
+  getSettings,
+  setOpenedLessons,
+  setSession,
+  setSettings,
+  type TrainerDb,
+} from './db';
+
+const BackupSchema = z.strictObject({
+  kind: z.literal('slovak-trainer-backup'),
+  snapshot: SnapshotSchema,
+  attempts: z.array(AttemptSchema),
+});
+export type Backup = z.infer<typeof BackupSchema>;
+
+const withoutSent = <T extends { sent: 0 | 1 }>({ sent: _, ...rest }: T) => rest;
+
+export async function makeSnapshot(db: TrainerDb, now = new Date()): Promise<Snapshot> {
+  const session = await getSession(db);
+  return SnapshotSchema.parse({
+    version: 1,
+    savedAt: now.toISOString(),
+    deviceId: await getDeviceId(db),
+    settings: await getSettings(db),
+    openedLessonIds: await getOpenedLessons(db),
+    ruleStates: await db.ruleStates.toArray(),
+    seen: Object.fromEntries((await db.seen.toArray()).map((s) => [s.exerciseId, s.at])),
+    flags: (await db.flags.toArray()).map(withoutSent),
+    ...(session && { session }),
+    track: 'grammar',
+  } satisfies Snapshot);
+}
+
+export async function exportBackup(db: TrainerDb, now = new Date()): Promise<Backup> {
+  return BackupSchema.parse({
+    kind: 'slovak-trainer-backup',
+    snapshot: await makeSnapshot(db, now),
+    attempts: (await db.attempts.toArray()).map(withoutSent),
+  });
+}
+
+/** Replaces all progress on this phone. Invalid data throws before anything is changed. */
+export async function importBackup(db: TrainerDb, json: unknown): Promise<void> {
+  const { snapshot, attempts } = BackupSchema.parse(json);
+  await db.transaction('rw', db.userTables, async () => {
+    // Uploaded entries keep their mark, so that a restore does not upload them twice.
+    const sentAttempts = new Set(await db.attempts.where('sent').equals(1).primaryKeys());
+    const sentFlags = new Set(await db.flags.where('sent').equals(1).primaryKeys());
+    const deviceId = await getDeviceId(db);
+    await Promise.all(db.userTables.map((table) => table.clear()));
+    await db.kv.put({ key: 'deviceId', value: deviceId });
+    await setSettings(db, snapshot.settings);
+    await setOpenedLessons(db, snapshot.openedLessonIds);
+    await setSession(db, snapshot.session);
+    await db.ruleStates.bulkPut(snapshot.ruleStates);
+    await db.seen.bulkPut(
+      Object.entries(snapshot.seen).map(([exerciseId, at]) => ({ exerciseId, at })),
+    );
+    await db.flags.bulkPut(
+      snapshot.flags.map((f) => ({ ...f, sent: sentFlags.has(f.id) ? (1 as const) : 0 })),
+    );
+    await db.attempts.bulkPut(
+      attempts.map((a) => ({ ...a, sent: sentAttempts.has(a.id) ? (1 as const) : 0 })),
+    );
+  });
+}

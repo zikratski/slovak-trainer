@@ -1,8 +1,58 @@
+import { ContentProvider } from './data';
+import { useRoute } from './route';
+import { Home } from './screens/Home';
+import { Lessons } from './screens/Lessons';
+import { Reports } from './screens/Reports';
+import { RuleDetail, Rules } from './screens/Rules';
+import { SessionScreen } from './screens/SessionScreen';
+import { SettingsScreen } from './screens/SettingsScreen';
+import { Stats } from './screens/Stats';
+
+const TABS = [
+  ['', 'Domov'],
+  ['lekcie', 'Lekcie'],
+  ['pravidla', 'Pravidlá'],
+  ['statistika', 'Štatistika'],
+  ['nastavenia', 'Nastavenia'],
+] as const;
+
+function Screen({ route }: { route: string[] }) {
+  const [screen = '', param] = route;
+  switch (screen) {
+    case 'lekcie':
+      return <Lessons />;
+    case 'pravidla':
+      return param ? <RuleDetail key={param} ruleId={param} /> : <Rules />;
+    case 'statistika':
+      return <Stats />;
+    case 'spravy':
+      return <Reports />;
+    case 'nastavenia':
+      return <SettingsScreen />;
+    default:
+      return <Home />;
+  }
+}
+
 export function App() {
+  const route = useRoute();
+  const screen = route[0] ?? '';
   return (
-    <main>
-      <h1>Slovenčina</h1>
-      <p>Tréner gramatiky. Zatiaľ tu nie sú žiadne úlohy.</p>
-    </main>
+    <ContentProvider>
+      {screen === 'relacia' ? (
+        <SessionScreen />
+      ) : (
+        <>
+          <Screen route={route} />
+          <nav className="tabs" aria-label="Hlavné menu">
+            {TABS.map(([path, label]) => (
+              <a key={path} href={`#/${path}`} aria-current={screen === path ? 'page' : undefined}>
+                {label}
+              </a>
+            ))}
+          </nav>
+        </>
+      )}
+    </ContentProvider>
   );
 }

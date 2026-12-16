@@ -77,6 +77,7 @@ export function validateContent(files: readonly ContentFile[]): Issue[] {
   const rules: Located<Rule>[] = [];
   const lexemes: Located<Lexeme>[] = [];
   const exercises: Located<Exercise>[] = [];
+  const topicIds = new Set<string>();
   let curriculumPath: string | undefined;
 
   for (const file of files) {
@@ -84,6 +85,7 @@ export function validateContent(files: readonly ContentFile[]): Issue[] {
     if (file.path === 'curriculum.json') {
       curriculumPath = file.path;
       const curriculum = parse(CurriculumSchema, file.path, file.json);
+      for (const topic of curriculum?.topics ?? []) topicIds.add(topic.id);
       const textbooks = new Set(curriculum?.textbooks.map((t) => t.id));
       for (const lesson of curriculum?.levels.flatMap((level) => level.lessons) ?? []) {
         if (lessons.has(lesson.id)) add('error', file.path, lesson.id, 'id урока повторяется');
@@ -150,6 +152,8 @@ export function validateContent(files: readonly ContentFile[]): Issue[] {
     if (!lesson) add('error', path, rule.id, `нет урока ${rule.lessonId}`);
     else if (!lesson.ruleIds.includes(rule.id))
       add('error', path, rule.id, `урок ${lesson.id} не содержит это правило`);
+    if (!topicIds.has(rule.topicId))
+      add('warning', path, rule.id, `у темы ${rule.topicId} нет названия в curriculum.json`);
     const references = [
       ...rule.prerequisites,
       ...rule.confusableWith.flatMap((c) => (c.ruleId ? [c.ruleId] : [])),
@@ -278,6 +282,19 @@ export function validateContent(files: readonly ContentFile[]): Issue[] {
         d.kind === 'czech_form' ? [] : [d.answer, d.message_sk],
       ),
     ]);
+  }
+
+  // The app replaces the grammar exercises of a lesson, so every rule needs the whole way up.
+  for (const { value: rule, path } of rules) {
+    if (rule.status !== 'confirmed') continue;
+    const levels = new Set(
+      exercises
+        .filter(({ value }) => value.status === 'active' && value.ruleIds[0] === rule.id)
+        .map(({ value }) => value.level),
+    );
+    const missing = [1, 2, 3, 4].filter((level) => !levels.has(level as 1 | 2 | 3 | 4));
+    if (missing.length > 0)
+      add('warning', path, rule.id, `нет заданий уровня ${missing.join(', ')}`);
   }
 
   if (unverified.size > 0) {

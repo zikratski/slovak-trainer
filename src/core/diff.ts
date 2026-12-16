@@ -1,3 +1,5 @@
+import { normalize } from './normalize';
+
 export type DiffSegment = { type: 'same' | 'extra' | 'missing'; text: string };
 export type Diff = { unit: 'char' | 'word'; segments: DiffSegment[] };
 
@@ -43,4 +45,27 @@ export function diffChars(given: string, expected: string): Diff {
 
 export function diffWords(given: string[], expected: string[]): Diff {
   return { unit: 'word', segments: diffParts(given, expected, ' ') };
+}
+
+/**
+ * Splits an answer into plain and marked parts. Mark positions refer to the normalised answer,
+ * so letters are matched back to the original one, which has capitals and punctuation.
+ */
+export function highlightMarks(
+  original: string,
+  marks: readonly { index: number }[],
+): { text: string; marked: boolean }[] {
+  const normalized = [...normalize(original)];
+  const marked = new Set(marks.map((mark) => mark.index));
+  const parts: { text: string; marked: boolean }[] = [];
+  let position = 0;
+  for (const letter of original.normalize('NFC')) {
+    const matches = letter.toLocaleLowerCase('sk') === normalized[position];
+    const isMarked = matches && marked.has(position);
+    if (matches) position++;
+    const last = parts.at(-1);
+    if (last?.marked === isMarked) last.text += letter;
+    else parts.push({ text: letter, marked: isMarked });
+  }
+  return parts;
 }
