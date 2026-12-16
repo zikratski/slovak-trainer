@@ -2,7 +2,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { formLabel } from '../../core/forms';
 import type { DiagKind } from '../../core/schema';
 import { type Accuracy, accuracyBy, confusions, history, rate, wordErrors } from '../../core/stats';
-import { db, useContent } from '../data';
+import { useContent } from '../data';
+import { db } from '../db';
 import { exercisesCount, percent, shortDate } from '../text';
 
 const DAYS = 14;

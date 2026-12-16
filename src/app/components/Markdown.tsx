@@ -1,9 +1,17 @@
 import { Fragment, type ReactNode } from 'react';
 
-/** The small part of Markdown used in rule texts: paragraphs, "- " lists, **bold**, *italics*. */
+/** The small part of Markdown used in rule texts: paragraphs, "- " lists, **bold**,
+ *  *italics*; reports also use headings. */
 export function Markdown({ text }: { text: string }) {
-  return text.split(/\n{2,}/).map((block, i) => {
-    const lines = block.split('\n');
+  // A heading needs no empty line around it.
+  const spaced = text.replaceAll('\r', '').replace(/^(#{1,3} .+)$/gm, '\n\n$1\n\n').trim();
+  return spaced.split(/\n{2,}/).map((block, i) => {
+    const heading = /^(#{1,3}) +(.+)$/.exec(block.trim());
+    if (heading) {
+      const Tag = `h${heading[1]!.length}` as 'h1' | 'h2' | 'h3';
+      return <Tag key={i}>{inline(heading[2]!)}</Tag>;
+    }
+    const lines = block.trim().split('\n');
     if (lines.every((line) => line.startsWith('- ')))
       return (
         <ul key={i}>

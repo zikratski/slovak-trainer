@@ -1,7 +1,8 @@
 import type { Lesson } from '../../core/schema';
 import { type Env, isMastered } from '../../core/session';
 import { closeLesson, openLesson, startLesson } from '../../data/actions';
-import { db, useContent, useProgress } from '../data';
+import { useContent, useProgress } from '../data';
+import { db } from '../db';
 import { go } from '../route';
 import { rulesCount } from '../text';
 

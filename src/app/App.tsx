@@ -1,3 +1,4 @@
+import { ConflictSheet } from './components/SyncSection';
 import { ContentProvider } from './data';
 import { useRoute } from './route';
 import { Home } from './screens/Home';
@@ -26,7 +27,7 @@ function Screen({ route }: { route: string[] }) {
     case 'statistika':
       return <Stats />;
     case 'spravy':
-      return <Reports />;
+      return <Reports name={param} />;
     case 'nastavenia':
       return <SettingsScreen />;
     default:
@@ -53,6 +54,7 @@ export function App() {
           </nav>
         </>
       )}
+      {screen !== 'relacia' && <ConflictSheet />}
     </ContentProvider>
   );
 }

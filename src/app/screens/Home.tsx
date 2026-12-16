@@ -1,12 +1,16 @@
 import { overview } from '../../core/session';
 import { isResumable, startSession } from '../../data/actions';
-import { db, useContent, useProgress } from '../data';
+import { SyncStatus } from '../components/SyncSection';
+import { useContent, useProgress } from '../data';
+import { db } from '../db';
 import { go } from '../route';
 import { exercisesCount, rulesCount } from '../text';
+import { useReports } from './Reports';
 
 export function Home() {
   const content = useContent();
   const progress = useProgress();
+  const latest = useReports()?.[0];
   if (!progress) return null;
   const { env, session } = progress;
   const unfinished = isResumable(session, env.now) ? session : undefined;
@@ -56,9 +60,14 @@ export function Home() {
           {fresh > newToday && <p className="note">V rade čaká {rulesCount(fresh - newToday)}.</p>}
         </>
       )}
-      <p>
-        <a href="#/spravy">Správy</a>
-      </p>
+      <SyncStatus />
+      {latest && (
+        <p>
+          <a href={`#/spravy/${latest.name}`}>Posledná správa ({latest.name})</a>
+          {' · '}
+          <a href="#/spravy">Všetky správy</a>
+        </p>
+      )}
     </main>
   );
 }

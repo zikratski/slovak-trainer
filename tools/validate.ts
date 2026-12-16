@@ -1,9 +1,17 @@
 import { validateContent } from '../src/core/validate';
 import { resolveDataDir } from './lib/data-dir';
 import { loadContent } from './lib/load-content';
+import { isManifestFresh } from './lib/manifest';
 
-const { files, issues: unreadable } = loadContent(resolveDataDir());
+const dataDir = resolveDataDir();
+const { files, issues: unreadable } = loadContent(dataDir);
 const issues = [...unreadable, ...validateContent(files)];
+if (!isManifestFresh(dataDir))
+  issues.push({
+    severity: 'error',
+    path: 'manifest.json',
+    message: 'не совпадает с файлами, запусти npm run build-manifest',
+  });
 const errors = issues.filter((issue) => issue.severity === 'error');
 const warnings = issues.filter((issue) => issue.severity === 'warning');
 

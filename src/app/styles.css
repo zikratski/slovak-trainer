@@ -112,6 +112,7 @@ button:disabled {
 }
 
 input[type='text'],
+input[type='password'],
 textarea {
   width: 100%;
   min-height: 3rem;

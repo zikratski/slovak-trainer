@@ -7,7 +7,8 @@ import type { RuleState } from '../../core/state';
 import { freezeRule, unfreezeRule } from '../../data/actions';
 import { RuleCard } from '../components/RuleCard';
 import { Sheet } from '../components/Sheet';
-import { db, useContent, useProgress } from '../data';
+import { useContent, useProgress } from '../data';
+import { db } from '../db';
 import { daysCount, percent, shortDate } from '../text';
 import { FreezeOptions } from './SessionScreen';
 

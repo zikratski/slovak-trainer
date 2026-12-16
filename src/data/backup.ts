@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AttemptSchema } from '../core/schema';
+import { type Attempt, AttemptSchema } from '../core/schema';
 import { type Snapshot, SnapshotSchema } from '../core/state';
 import {
   getDeviceId,
@@ -19,7 +19,7 @@ const BackupSchema = z.strictObject({
 });
 export type Backup = z.infer<typeof BackupSchema>;
 
-const withoutSent = <T extends { sent: 0 | 1 }>({ sent: _, ...rest }: T) => rest;
+export const withoutSent = <T extends { sent: 0 | 1 }>({ sent: _, ...rest }: T) => rest;
 
 export async function makeSnapshot(db: TrainerDb, now = new Date()): Promise<Snapshot> {
   const session = await getSession(db);
@@ -48,10 +48,21 @@ export async function exportBackup(db: TrainerDb, now = new Date()): Promise<Bac
 /** Replaces all progress on this phone. Invalid data throws before anything is changed. */
 export async function importBackup(db: TrainerDb, json: unknown): Promise<void> {
   const { snapshot, attempts } = BackupSchema.parse(json);
+  // Uploaded entries keep their mark, so that a restore does not upload them twice.
+  const sent = new Set([
+    ...(await db.attempts.where('sent').equals(1).primaryKeys()),
+    ...(await db.flags.where('sent').equals(1).primaryKeys()),
+  ]);
+  await replaceProgress(db, snapshot, attempts, (id) => (sent.has(id) ? 1 : 0));
+}
+
+export async function replaceProgress(
+  db: TrainerDb,
+  snapshot: Snapshot,
+  attempts: Attempt[],
+  sentMark: (id: string) => 0 | 1,
+): Promise<void> {
   await db.transaction('rw', db.userTables, async () => {
-    // Uploaded entries keep their mark, so that a restore does not upload them twice.
-    const sentAttempts = new Set(await db.attempts.where('sent').equals(1).primaryKeys());
-    const sentFlags = new Set(await db.flags.where('sent').equals(1).primaryKeys());
     const deviceId = await getDeviceId(db);
     await Promise.all(db.userTables.map((table) => table.clear()));
     await db.kv.put({ key: 'deviceId', value: deviceId });
@@ -62,11 +73,7 @@ export async function importBackup(db: TrainerDb, json: unknown): Promise<void> 
     await db.seen.bulkPut(
       Object.entries(snapshot.seen).map(([exerciseId, at]) => ({ exerciseId, at })),
     );
-    await db.flags.bulkPut(
-      snapshot.flags.map((f) => ({ ...f, sent: sentFlags.has(f.id) ? (1 as const) : 0 })),
-    );
-    await db.attempts.bulkPut(
-      attempts.map((a) => ({ ...a, sent: sentAttempts.has(a.id) ? (1 as const) : 0 })),
-    );
+    await db.flags.bulkPut(snapshot.flags.map((f) => ({ ...f, sent: sentMark(f.id) })));
+    await db.attempts.bulkPut(attempts.map((a) => ({ ...a, sent: sentMark(a.id) })));
   });
 }

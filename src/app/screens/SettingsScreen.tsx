@@ -5,7 +5,8 @@ import { type Settings, SettingsSchema } from '../../core/state';
 import { exportBackup, importBackup } from '../../data/backup';
 import { getSettings, setSettings } from '../../data/db';
 import { Sheet } from '../components/Sheet';
-import { db } from '../data';
+import { SyncSection } from '../components/SyncSection';
+import { db } from '../db';
 
 type Form = {
   sessionSize: string;
@@ -38,6 +39,7 @@ export function SettingsScreen() {
     <main className="page">
       <h1>Nastavenia</h1>
       <SettingsForm key={JSON.stringify(settings)} settings={settings} />
+      <SyncSection />
       <BackupSection />
     </main>
   );

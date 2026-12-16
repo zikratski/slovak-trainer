@@ -22,6 +22,9 @@ export class TrainerDb extends Dexie {
   declare attempts: Table<Unsent<Attempt>, string>;
   declare flags: Table<Unsent<Flag>, string>;
   declare kv: Table<{ key: string; value: unknown }, string>;
+  /** The GitHub token and the sync bookkeeping. Never part of a backup or an upload. */
+  declare device: Table<{ key: string; value: unknown }, string>;
+  declare reports: Table<{ path: string; sha: string; text: string }, string>;
 
   constructor(name = 'slovak-trainer') {
     super(name);
@@ -33,9 +36,10 @@ export class TrainerDb extends Dexie {
       flags: 'id, exerciseId, sent',
       kv: 'key',
     });
+    this.version(2).stores({ device: 'key', reports: 'path' });
   }
 
-  /** Tables with the learner's own data, as opposed to downloaded content. */
+  /** Tables with the learner's progress, as opposed to downloads and facts about the device. */
   get userTables(): Table[] {
     return [this.ruleStates, this.seen, this.attempts, this.flags, this.kv];
   }

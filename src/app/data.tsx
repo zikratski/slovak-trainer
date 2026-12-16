@@ -4,10 +4,10 @@ import { type Content, parseContent } from '../core/content';
 import { type Env } from '../core/session';
 import type { Session } from '../core/state';
 import { loadEnv } from '../data/actions';
-import { getSession, TrainerDb } from '../data/db';
+import { getSession } from '../data/db';
 import { devServerSource, pullContent } from '../data/pull';
-
-export const db = new TrainerDb();
+import { SyncSection } from './components/SyncSection';
+import { db } from './db';
 
 const ContentContext = createContext<Content | undefined>(undefined);
 
@@ -29,7 +29,14 @@ export function ContentProvider({ children }: { children: ReactNode }) {
   return (
     <main className="page">
       <h1>Slovenčina</h1>
-      <p>{files && pulled ? 'Zatiaľ tu nie je žiadny obsah.' : 'Načítavam…'}</p>
+      {files && pulled ? (
+        <>
+          <p>Pripoj GitHub. Odtiaľ prídu pravidlá a úlohy a tam sa bude ukladať tvoj pokrok.</p>
+          <SyncSection />
+        </>
+      ) : (
+        <p>Načítavam…</p>
+      )}
       {error && <p className="note">{error}</p>}
     </main>
   );

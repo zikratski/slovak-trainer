@@ -19,8 +19,10 @@ import { GivenAnswer, MarkedAnswer } from '../components/Feedback';
 import { GapText } from '../components/GapText';
 import { RuleCard, RuleTable } from '../components/RuleCard';
 import { Sheet } from '../components/Sheet';
-import { db, useContent, useProgress } from '../data';
+import { useContent, useProgress } from '../data';
+import { db } from '../db';
 import { go } from '../route';
+import { autoSync } from '../syncing';
 import { exercisesCount, topicTitle } from '../text';
 
 export function SessionScreen() {
@@ -568,6 +570,7 @@ export function FreezeOptions({ onChoose }: { onChoose: (days: number | undefine
 function Summary({ session }: { session: Session }) {
   const content = useContent();
   const { correct, almost, wrong } = session.tally;
+  useEffect(() => void autoSync(), []);
   return (
     <div className="session">
       <main className="task summary">
