@@ -13,3 +13,4 @@ coverage/
 /reports/
 /source/
 analysis.json
+*.tsbuildinfo
