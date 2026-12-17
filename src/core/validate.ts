@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import { hasCzechLetters } from './czech';
+import { STRICT_TAG } from './check';
 import { missingForms, parseFormKey } from './forms';
 import { normalize, normalizeLoose, tokenize } from './normalize';
 import {
@@ -172,7 +173,10 @@ export function validateContent(files: readonly ContentFile[]): Issue[] {
       ...(rule.table?.rows.flat() ?? []),
       ...rule.examples.flatMap((e) => [e.sk, e.note_sk]),
       ...(rule.exceptions_sk ?? []),
-      ...rule.confusableWith.map((c) => c.note_sk),
+      // Notes on Czech and Russian quote the other language.
+      ...rule.confusableWith.flatMap((c) =>
+        c.kind === 'czech' || c.kind === 'russian' ? [] : [c.note_sk],
+      ),
     ]);
   }
 
@@ -241,16 +245,21 @@ export function validateContent(files: readonly ContentFile[]): Issue[] {
       }
     });
 
+    const same = exercise.tags.includes(STRICT_TAG) ? normalize : normalizeLoose;
     for (const entry of exercise.diagnostics) {
       const gap = gaps[entry.gap];
       if (!gap) error(`диагностика для несуществующего пропуска ${entry.gap}`);
-      else if (gap.answers.some((a) => normalizeLoose(a) === normalizeLoose(entry.answer)))
+      else if (gap.answers.some((a) => same(a) === same(entry.answer)))
         error(`диагностика «${entry.answer}» совпадает с правильным ответом`);
       if (entry.confusedRuleId && !ruleById.has(entry.confusedRuleId))
         error(`нет правила ${entry.confusedRuleId}`);
     }
-    if (exercise.diagnostics.length < 3 || exercise.diagnostics.length > 6)
-      warning(`диагностик ${exercise.diagnostics.length}, а нужно 3–6`);
+    // A phrase or a spelling often has a single typical mistake, a gender has two,
+    // a verb has several.
+    const forms = gaps.flatMap((gap) => gap.targets ?? []).map((target) => target.form);
+    const least = forms.some((form) => form.startsWith('pres.')) ? 3 : forms.length > 0 ? 2 : 1;
+    if (exercise.diagnostics.length < least || exercise.diagnostics.length > 6)
+      warning(`диагностик ${exercise.diagnostics.length}, а нужно ${least}–6`);
 
     const promptKey = [prompt.text_sk, prompt.cue ?? '', prompt.ru ?? ''].map(normalize).join('|');
     if (exercise.status === 'active') {

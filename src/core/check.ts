@@ -29,7 +29,11 @@ export type GapResult = {
 
 export type CheckResult = { result: Outcome; gaps: GapResult[] };
 
+/** Tag of exercises about spelling: sud and súd are different words, not an almost correct answer. */
+export const STRICT_TAG = 'strict';
+
 const CZECH_MESSAGE = 'Toto vyzerá ako čeština. Po slovensky je to inak.';
+const STRICT_MESSAGE = 'Pozor na znamienka. Tu menia slovo alebo jeho výslovnosť.';
 const SEVERITY: Record<Outcome, number> = { correct: 0, almost: 1, wrong: 2 };
 
 /** Checks every gap on its own; the exercise gets the worst of the gap results. */
@@ -44,6 +48,7 @@ export function check(exercise: Exercise, given: readonly string[], lexicon: Lex
 
 function checkGap(exercise: Exercise, gap: number, raw: string, lexicon: Lexicon): GapResult {
   const { answers } = exercise.gaps[gap]!;
+  const strict = exercise.tags.includes(STRICT_TAG);
   const given = normalize(raw);
 
   const exact = answers.find((answer) => normalize(answer) === given);
@@ -51,7 +56,7 @@ function checkGap(exercise: Exercise, gap: number, raw: string, lexicon: Lexicon
 
   // ě, ř, ů are not "missing diacritics": mestě must not pass as almost correct meste.
   const czechLetters = hasCzechLetters(given);
-  if (!czechLetters) {
+  if (!czechLetters && !strict) {
     const loose = answers.find((answer) => normalizeLoose(answer) === stripDiacritics(given));
     if (loose !== undefined) {
       const marks = diacriticMarks(given, normalize(loose));
@@ -73,6 +78,8 @@ function checkGap(exercise: Exercise, gap: number, raw: string, lexicon: Lexicon
 
   const prepared = findDiagnostic(exercise, gap, given);
   if (prepared) return wrong(prepared, charDiff());
+  if (strict && normalizeLoose(expected) === stripDiacritics(given))
+    return wrong({ kind: 'spelling', message_sk: STRICT_MESSAGE }, charDiff());
 
   const givenTokens = tokenize(given);
   const expectedTokens = tokenize(expected);
@@ -107,7 +114,7 @@ function findDiagnostic(exercise: Exercise, gap: number, given: string): Diagnos
   const entries = exercise.diagnostics.filter((entry) => entry.gap === gap);
   const entry =
     entries.find((e) => normalize(e.answer) === given) ??
-    (hasCzechLetters(given)
+    (hasCzechLetters(given) || exercise.tags.includes(STRICT_TAG)
       ? undefined
       : entries.find((e) => normalizeLoose(e.answer) === stripDiacritics(given)));
   return (

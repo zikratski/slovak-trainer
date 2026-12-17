@@ -15,7 +15,11 @@
     "test": "vitest run",
     "check-env": "tsx tools/check-env.ts",
     "validate": "tsx tools/validate.ts",
-    "build-manifest": "tsx tools/build-manifest.ts"
+    "build-manifest": "tsx tools/build-manifest.ts",
+    "pages": "tsx tools/render-pages.ts",
+    "compare-lexicon": "tsx tools/compare-lexicon.ts",
+    "import-lexicon": "tsx tools/import-lexicon.ts",
+    "import-exercises": "tsx tools/import-exercises.ts"
   },
   "dependencies": {
     "dexie": "^4.4.7",
@@ -31,6 +35,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "fake-indexeddb": "^6.2.9",
+    "mupdf": "^1.28.6",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vite": "^8.4.4",

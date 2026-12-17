@@ -42,6 +42,26 @@ describe('krok 3: len diakritika', () => {
   });
 });
 
+describe('pravopis: tag strict', () => {
+  const ex = exercise({
+    gaps: [{ answers: ['súd'] }],
+    diagnostics: [{ gap: 0, answer: 'sud', kind: 'spelling', message_sk: 'Sud je na pivo.' }],
+    tags: ['strict'],
+  });
+
+  it('does not let a different word pass as almost correct', () => {
+    expect(one('sud', ex)).toMatchObject({
+      result: 'wrong',
+      diagnosis: { kind: 'spelling', message_sk: 'Sud je na pivo.' },
+    });
+  });
+
+  it('points at the marks when there is no prepared message', () => {
+    expect(one('šúd', ex)).toMatchObject({ result: 'wrong', diagnosis: { kind: 'spelling' } });
+    expect(one('SÚD.', ex).result).toBe('correct');
+  });
+});
+
 describe('krok 4: pripravená diagnostika', () => {
   it('uses the prepared message', () => {
     expect(one('školu')).toMatchObject({
