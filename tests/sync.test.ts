@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseContent } from '../src/core/content';
-import { commitAnswer, openLesson, startSession, submitAnswer } from '../src/data/actions';
+import { commitAnswer, startRule, submitAnswer } from '../src/data/actions';
 import { exportBackup } from '../src/data/backup';
 import { getSession, TrainerDb } from '../src/data/db';
 import { connectGitHub, type GitHubError, toBase64 } from '../src/data/github';
@@ -104,8 +104,7 @@ afterEach(async () => {
 
 async function practise(db: TrainerDb, answers: string[], now = NOW) {
   const content = parseContent(await db.files.toArray());
-  await openLesson(db, 'A1-L01');
-  await startSession(db, content, now);
+  await startRule(db, content, 'lok', now);
   for (const answer of answers) {
     await submitAnswer(db, [answer]);
     await commitAnswer(db, content, {}, now);

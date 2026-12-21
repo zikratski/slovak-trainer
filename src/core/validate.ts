@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 import { hasCzechLetters } from './czech';
-import { STRICT_TAG } from './check';
+import { check, STRICT_TAG } from './check';
 import { missingForms, parseFormKey } from './forms';
 import { normalize, normalizeLoose, tokenize } from './normalize';
 import {
@@ -254,10 +254,27 @@ export function validateContent(files: readonly ContentFile[]): Issue[] {
       if (entry.confusedRuleId && !ruleById.has(entry.confusedRuleId))
         error(`нет правила ${entry.confusedRuleId}`);
     }
-    // A phrase or a spelling often has a single typical mistake, a gender has two,
-    // a verb has several.
-    const forms = gaps.flatMap((gap) => gap.targets ?? []).map((target) => target.form);
-    const least = forms.some((form) => form.startsWith('pres.')) ? 3 : forms.length > 0 ? 2 : 1;
+    // The app checks the content itself: every listed answer has to pass and every prepared
+    // mistake has to come back with its own message.
+    const right = gaps.map((gap) => gap.answers[0]!);
+    const resultOf = (gap: number, answer: string) =>
+      check(exercise, right.with(gap, answer), lexemeById).gaps[gap]!;
+    gaps.forEach((gap, i) => {
+      for (const answer of gap.answers)
+        if (resultOf(i, answer).result !== 'correct')
+          error(`приложение не принимает ответ «${answer}» (пропуск ${i + 1})`);
+    });
+    for (const entry of exercise.diagnostics)
+      if (
+        gaps[entry.gap] &&
+        resultOf(entry.gap, entry.answer).diagnosis?.message_sk !== entry.message_sk
+      )
+        error(`диагностика «${entry.answer}» не срабатывает`);
+
+    // Other forms of a target word are recognised without preparation, but a present tense has
+    // typical forms that do not exist.
+    const verb = gaps.some((gap) => gap.targets?.some(({ form }) => form.startsWith('pres.')));
+    const least = verb ? 3 : 1;
     if (exercise.diagnostics.length < least || exercise.diagnostics.length > 6)
       warning(`диагностик ${exercise.diagnostics.length}, а нужно ${least}–6`);
 

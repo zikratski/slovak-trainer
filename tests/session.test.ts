@@ -4,14 +4,14 @@ import type { Exercise } from '../src/core/schema';
 import {
   applyAnswer,
   buildLessonSession,
+  buildRuleSession,
   buildSession,
   dueRuleIds,
   type Env,
   isDue,
   isFrozen,
   isMastered,
-  newRuleIds,
-  overview,
+  lessonRuleIds,
   postpone,
   removeRule,
   unfreeze,
@@ -67,7 +67,7 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
     states: new Map(),
     settings: DEFAULT_SETTINGS,
     srs,
-    openedLessonIds: new Set(['A1-L01']),
+    removedRuleIds: new Set(),
     seen: new Map(),
     flagged: new Set(),
     now: NOW,
@@ -130,31 +130,20 @@ describe('what is due', () => {
     expect(isDue(thawed, NOW)).toBe(true);
   });
 
-  it('offers new rules only from opened lessons, in order, without drafts', () => {
-    const env = makeEnv({ states: statesOf(reviewed('r2', 1)) });
-    env.content.rules.get('r3')!.status = 'draft';
-    expect(newRuleIds(env)).toEqual(['r1', 'r4', 'r5', 'r6']);
-    expect(newRuleIds({ ...env, openedLessonIds: new Set() })).toEqual([]);
-  });
 });
 
 describe('buildSession', () => {
-  it('introduces two new rules: card, then four level 1 exercises in a row', () => {
-    const { queue } = buildSession(makeEnv(), 's');
+  it('repeats only what has already been introduced in a lesson', () => {
+    const env = makeEnv({ states: statesOf(reviewed('r2', 5), reviewed('r3', 1)) });
+    const { queue } = buildSession(env, 's');
     expect(queue).toHaveLength(30);
-    for (const ruleId of ['r1', 'r2']) {
-      const start = queue.findIndex((item) => item.ruleId === ruleId);
-      const block = queue.slice(start, start + 4);
-      expect(block.map((item) => [item.ruleId, item.kind])).toEqual(Array(4).fill([ruleId, 'new']));
-      expect(block.map((item) => item.intro ?? false)).toEqual([true, false, false, false]);
-    }
-    expect(new Set(queue.map((item) => item.ruleId))).toEqual(new Set(['r1', 'r2']));
-    expect(queue[0]!.exerciseId).toContain('-L1-');
+    expect(new Set(queue.map((item) => item.ruleId))).toEqual(new Set(['r2', 'r3']));
+    expect(queue.some((item) => item.intro)).toBe(false);
   });
 
   it('does not put one topic twice in a row when there is another one', () => {
     const states = statesOf(...['r1', 'r3', 'r5'].map((id) => reviewed(id, 5)));
-    const env = makeEnv({ states, openedLessonIds: new Set() });
+    const env = makeEnv({ states });
     const { queue } = buildSession(env, 's');
     const topics = queue.map((item) => env.content.rules.get(item.ruleId)!.topicId);
     expect(topics.some((topic, i) => topic === topics[i + 1])).toBe(false);
@@ -166,19 +155,6 @@ describe('buildSession', () => {
     const { queue } = buildSession(makeEnv({ content, states }), 's');
     expect(queue).toHaveLength(30);
     expect(queue.every((item) => item.kind === 'due')).toBe(true);
-  });
-
-  it('stops new rules when the debt is above two sessions', () => {
-    const content = makeContent(70, 1);
-    const some = [...content.rules.keys()].slice(0, 61);
-    const env = makeEnv({ content, states: statesOf(...some.map((id) => reviewed(id, 5))) });
-    expect(overview(env)).toMatchObject({ due: 61, debt: 61, fresh: 9, newBlocked: true });
-    const small = makeEnv({
-      content,
-      states: statesOf(...some.slice(0, 11).map((id) => reviewed(id, 5))),
-      settings: { ...DEFAULT_SETTINGS, sessionSize: 5 },
-    });
-    expect(buildSession(small, 's').queue.some((item) => item.kind === 'new')).toBe(false);
   });
 
   it('puts the rest of an unfinished session first, without plain practice', () => {
@@ -202,8 +178,8 @@ describe('buildSession', () => {
     expect(queue.filter((item) => item.kind === 'focus')).toHaveLength(6);
   });
 
-  it('is empty when no lesson is opened', () => {
-    expect(buildSession(makeEnv({ openedLessonIds: new Set() }), 's').queue).toEqual([]);
+  it('is empty before the first lesson', () => {
+    expect(buildSession(makeEnv(), 's').queue).toEqual([]);
   });
 });
 
@@ -211,7 +187,6 @@ describe('choosing an exercise', () => {
   const pick = (overrides: Partial<Env>, state: Partial<RuleState> = {}) => {
     const env = makeEnv({
       content: makeContent(1),
-      openedLessonIds: new Set(),
       states: statesOf(reviewed('r1', 5, state)),
       ...overrides,
     });
@@ -245,10 +220,10 @@ describe('choosing an exercise', () => {
 });
 
 describe('applyAnswer', () => {
-  const start = (state: RuleState | undefined, overrides: Partial<Env> = {}) => {
+  const start = (state: RuleState, overrides: Partial<Env> = {}) => {
     const env = makeEnv({
       content: makeContent(1),
-      ...(state && { states: statesOf(state), openedLessonIds: new Set<string>() }),
+      states: statesOf(state),
       random: () => 0.5,
       ...overrides,
     });
@@ -277,7 +252,8 @@ describe('applyAnswer', () => {
   });
 
   it('gives FSRS only the first attempt in a session', () => {
-    const { env, session } = start(undefined);
+    const env = makeEnv({ content: makeContent(1) });
+    const session = buildRuleSession(env, 's', 'r1');
     const first = applyAnswer(env, session, answer('correct', { rating: 3 }), 'a');
     const env2 = { ...env, states: statesOf(first.state) };
     const second = applyAnswer(env2, first.session, answer('wrong'), 'b');
@@ -335,7 +311,7 @@ describe('applyAnswer', () => {
   });
 
   it('a whole session with mistakes ends and stays valid', () => {
-    let env = makeEnv();
+    let env = makeEnv({ states: statesOf(reviewed('r1', 5), reviewed('r2', 5)) });
     let session = buildSession(env, 's');
     let step = 0;
     while (session.queue.length > 0) {
@@ -368,7 +344,6 @@ describe('other buttons', () => {
   it('does not repeat the exercise that waits after "Teraz nie"', () => {
     const env = makeEnv({
       states: statesOf(reviewed('r1', 5)),
-      openedLessonIds: new Set(),
     });
     const started = buildSession(env, 's');
     const waiting = started.queue[0]!.exerciseId;
@@ -391,7 +366,7 @@ describe('other buttons', () => {
 
 describe('feeling after a correct answer', () => {
   const step = (state: RuleState, extra: object) => {
-    const env = makeEnv({ states: statesOf(state), openedLessonIds: new Set() });
+    const env = makeEnv({ states: statesOf(state) });
     const answer = { result: 'correct' as const, given: [], hintUsed: false, ...extra };
     return applyAnswer(env, buildSession(env, 's'), answer, 'a');
   };
@@ -429,7 +404,7 @@ describe('feeling after a correct answer', () => {
 
 describe('words', () => {
   it('a missed word comes back until it has been right twice', () => {
-    let env = makeEnv({ states: statesOf(reviewed('r1', 5)), openedLessonIds: new Set() });
+    let env = makeEnv({ states: statesOf(reviewed('r1', 5)) });
     let session = buildSession(env, 's');
     const word = env.content.exercises.get(session.queue[0]!.exerciseId!)!.lemmas[0]!;
     let hits = 0;
@@ -495,8 +470,53 @@ describe('going through a lesson', () => {
   });
 
   it('is not merged into the next daily session', () => {
-    const env = makeEnv({ openedLessonIds: new Set() });
+    const env = makeEnv();
     const lesson = buildLessonSession(env, 's', env.content.lessons[0]!);
     expect(buildSession(env, 't', lesson).queue).toEqual([]);
+  });
+});
+
+describe('practising one rule', () => {
+  it('goes through all levels, with the card only for a new rule', () => {
+    const levels = [1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4];
+    const fresh = buildRuleSession(makeEnv(), 's', 'r2');
+    expect(fresh).toMatchObject({ ruleId: 'r2' });
+    expect(fresh.queue.map((item) => item.level)).toEqual(levels);
+    expect(fresh.queue[0]!.intro).toBe(true);
+    const known = makeEnv({ states: statesOf({ ...reviewed('r2', 1), bestLevel: 4 }) });
+    const again = buildRuleSession(known, 's', 'r2');
+    expect(again.queue.map((item) => item.level)).toEqual(levels);
+    expect(again.queue[0]!.intro).toBeUndefined();
+  });
+
+  it('leaves a frozen rule frozen', () => {
+    const env = makeEnv({ states: statesOf(reviewed('r1', 5, { frozenUntil: 'manual' })) });
+    for (const result of ['correct', 'wrong'] as const) {
+      const session = buildRuleSession(env, 's', 'r1');
+      const { state } = applyAnswer(env, session, answer(result), 'a');
+      expect(state.frozenUntil).toBe('manual');
+    }
+  });
+
+  it('an ended freeze is forgotten after the first answer', () => {
+    const frozenUntil = days(-1).toISOString();
+    const env = makeEnv({ states: statesOf(reviewed('r1', 5, { frozenUntil })) });
+    const applied = applyAnswer(env, buildSession(env, 's'), answer('correct'), 'a');
+    expect(applied.state.frozenUntil).toBeUndefined();
+  });
+});
+
+describe('removed rules', () => {
+  it('are left out everywhere', () => {
+    const states = statesOf(reviewed('r1', 5), reviewed('r3', 5));
+    const env = makeEnv({ states, removedRuleIds: new Set(['r1', 'r2']) });
+    const lesson = env.content.lessons[0]!;
+    const rules = ({ queue }: { queue: { ruleId: string }[] }) => queue.map((item) => item.ruleId);
+    expect(lessonRuleIds(env, lesson)).toEqual(['r3', 'r4', 'r5', 'r6']);
+    expect(dueRuleIds(env)).toEqual(['r3']);
+    expect(new Set(rules(buildSession(env, 's')))).toEqual(new Set(['r3']));
+    expect(rules(buildLessonSession(env, 's', lesson))).not.toContain('r1');
+    expect(rules(buildLessonSession(env, 's', lesson))).not.toContain('r2');
+    expect(rules(buildRuleSession(env, 's', 'r1'))).toEqual([]);
   });
 });

@@ -1,16 +1,17 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useState } from 'react';
 import type { Rule } from '../../core/schema';
-import { type Env, isDue, isFrozen } from '../../core/session';
+import { type Env, isDue, isFrozen, isPlayable } from '../../core/session';
 import { accuracyBy, rate } from '../../core/stats';
 import type { RuleState } from '../../core/state';
-import { freezeRule, unfreezeRule } from '../../data/actions';
+import { freezeRule, restoreRules, startRule, unfreezeRule } from '../../data/actions';
 import { RuleCard } from '../components/RuleCard';
 import { Sheet } from '../components/Sheet';
 import { useContent, useProgress } from '../data';
 import { db } from '../db';
 import { daysCount, percent, shortDate } from '../text';
-import { FreezeOptions } from './SessionScreen';
+import { go } from '../route';
+import { FreezeOptions, RemoveSheet } from './SessionScreen';
 
 const stabilityText = ({ card }: RuleState) =>
   card.stability < 1 ? 'menej ako 1 deň' : daysCount(Math.round(card.stability));
@@ -43,7 +44,12 @@ export function Rules() {
   const ordered = content.lessons
     .flatMap((lesson) => lesson.ruleIds)
     .flatMap((id) => content.rules.get(id) ?? []);
-  const topics = Map.groupBy(ordered, (rule) => rule.topicId);
+  const isRemoved = (rule: Rule) => env.removedRuleIds.has(rule.id);
+  const removed = ordered.filter(isRemoved);
+  const topics = Map.groupBy(
+    ordered.filter((rule) => !isRemoved(rule)),
+    (rule) => rule.topicId,
+  );
 
   return (
     <main className="page">
@@ -66,6 +72,21 @@ export function Rules() {
           </ul>
         </section>
       ))}
+      {removed.length > 0 && (
+        <details className="more">
+          <summary>Odstránené pravidlá ({removed.length})</summary>
+          <ul className="rows">
+            {removed.map((rule) => (
+              <li key={rule.id}>
+                <a href={`#/pravidla/${rule.id}`}>{rule.title_sk}</a>
+                <button type="button" onClick={() => void restoreRules(db, [rule.id])}>
+                  Vrátiť
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </main>
   );
 }
@@ -77,7 +98,7 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
     () => db.attempts.where('ruleId').equals(ruleId).toArray(),
     [ruleId],
   );
-  const [freezing, setFreezing] = useState(false);
+  const [sheet, setSheet] = useState<'freeze' | 'remove'>();
   const rule = content.rules.get(ruleId);
   if (!progress || !attempts) return null;
   if (!rule)
@@ -92,6 +113,7 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
   const state = env.states.get(ruleId);
   const accuracy = accuracyBy(attempts, () => 'all').get('all');
   const frozen = state && isFrozen(state, env.now);
+  const removed = env.removedRuleIds.has(ruleId);
   const pool = (content.pools.get(ruleId) ?? []).filter((exercise) => exercise.status === 'active');
   const unseen = pool.filter((exercise) => !env.seen.has(exercise.id)).length;
 
@@ -131,22 +153,48 @@ export function RuleDetail({ ruleId }: { ruleId: string }) {
           {unseen} z {pool.length}
         </dd>
       </dl>
-      {state &&
-        (frozen ? (
-          <button type="button" className="primary" onClick={() => void unfreezeRule(db, ruleId)}>
-            Vrátiť pravidlo do opakovania
+      {removed ? (
+        <>
+          <p className="note">Toto pravidlo je odstránené. Necvičí sa.</p>
+          <button type="button" className="primary" onClick={() => void restoreRules(db, [ruleId])}>
+            Vrátiť pravidlo
           </button>
-        ) : (
-          <button type="button" onClick={() => setFreezing(true)}>
-            Odložiť pravidlo
-          </button>
-        ))}
+        </>
+      ) : (
+        <div className="stack">
+          {isPlayable(env, ruleId) && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => void startRule(db, content, ruleId).then(() => go('relacia'))}
+            >
+              Cvičiť pravidlo
+            </button>
+          )}
+          <div className="action-row">
+            {state &&
+              (frozen ? (
+                <button type="button" onClick={() => void unfreezeRule(db, ruleId)}>
+                  Vrátiť do opakovania
+                </button>
+              ) : (
+                <button type="button" onClick={() => setSheet('freeze')}>
+                  Odložiť
+                </button>
+              ))}
+            <button type="button" onClick={() => setSheet('remove')}>
+              Odstrániť
+            </button>
+          </div>
+        </div>
+      )}
       <RuleCard rule={rule} />
-      {freezing && (
-        <Sheet title="Odložiť pravidlo" onClose={() => setFreezing(false)}>
+      {sheet === 'remove' && <RemoveSheet rule={rule} onClose={() => setSheet(undefined)} />}
+      {sheet === 'freeze' && (
+        <Sheet title="Odložiť pravidlo" onClose={() => setSheet(undefined)}>
           <FreezeOptions
             onChoose={(days) =>
-              void freezeRule(db, content, ruleId, days).then(() => setFreezing(false))
+              void freezeRule(db, content, ruleId, days).then(() => setSheet(undefined))
             }
           />
         </Sheet>

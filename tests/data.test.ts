@@ -7,8 +7,11 @@ import {
   finishIntro,
   flagExercise,
   freezeRule,
-  openLesson,
   postponeExercise,
+  removeRules,
+  restoreRules,
+  startLesson,
+  startRule,
   startSession,
   submitAnswer,
 } from '../src/data/actions';
@@ -48,10 +51,11 @@ beforeEach(async () => {
   db = new TrainerDb(`test-${counter++}`);
   await pullContent(db, source(files()).value);
   content = parseContent(await db.files.toArray());
-  await openLesson(db, 'A1-L01');
 });
 afterEach(() => db.delete());
 
+/** A lesson with its only rule, which has not been introduced yet. */
+const startNew = () => startLesson(db, content, content.lessons[0]!, NOW);
 const head = async () => (await getSession(db))!.queue[0]!;
 async function answerWith(given: string, rating?: 2 | 3 | 4) {
   await submitAnswer(db, [given]);
@@ -79,7 +83,7 @@ describe('pullContent', () => {
 
 describe('session on the device', () => {
   it('survives a reload at every step', async () => {
-    await startSession(db, content, NOW);
+    await startNew();
     expect((await head()).intro).toBe(true);
     await finishIntro(db);
     const shown = (await head()).exerciseId;
@@ -88,7 +92,7 @@ describe('session on the device', () => {
     const name = db.name;
     db.close();
     db = new TrainerDb(name);
-    const session = await startSession(db, content, NOW);
+    const session = await startNew();
     expect(session.queue[0]!.exerciseId).toBe(shown);
     expect(session.pending?.given).toEqual(['školu']);
 
@@ -104,7 +108,7 @@ describe('session on the device', () => {
   });
 
   it('ignores a second tap on the button', async () => {
-    await startSession(db, content, NOW);
+    await startNew();
     await submitAnswer(db, ['škole']);
     await Promise.all([
       commitAnswer(db, content, { rating: 3 }, NOW),
@@ -114,7 +118,7 @@ describe('session on the device', () => {
   });
 
   it('a slip is saved as a correct answer', async () => {
-    await startSession(db, content, NOW);
+    await startNew();
     await submitAnswer(db, ['školu']);
     await commitAnswer(db, content, { slip: true }, NOW);
     const [attempt] = await db.attempts.toArray();
@@ -123,17 +127,45 @@ describe('session on the device', () => {
     expect((await getSession(db))!.tally).toEqual({ correct: 1, almost: 0, wrong: 0 });
   });
 
-  it('starts a new session on the next day with the leftovers first', async () => {
-    const first = await startSession(db, content, NOW);
+  it('starts a new review on the next day with the leftovers first', async () => {
+    await startNew();
     await answerWith('školu');
+    const first = await startSession(db, content, NOW);
+    expect(first.queue[0]!.kind).toBe('extra');
+    await answerWith('školu');
+    expect((await getSession(db))!.queue.some((item) => item.kind === 'retry')).toBe(true);
     const next = await startSession(db, content, new Date(2026, 11, 17, 10));
     expect(next.id).not.toBe(first.id);
     expect(next.done).toBe(0);
-    expect(next.queue[0]!.kind).toBe('new');
+    expect(next.queue[0]!.kind).toBe('retry');
+  });
+
+  it('does not mix a lesson into the review', async () => {
+    const lesson = await startNew();
+    await answerWith('škole');
+    expect((await startNew()).id).toBe(lesson.id);
+    const review = await startSession(db, content, NOW);
+    expect(review.lessonId).toBeUndefined();
+    expect((await startSession(db, content, NOW)).id).toBe(review.id);
+    expect((await startNew()).id).not.toBe(lesson.id);
+  });
+
+  it('removes a rule and brings it back with its progress', async () => {
+    await startNew();
+    await answerWith('škole');
+    const before = await db.ruleStates.toArray();
+    await removeRules(db, content, ['lok'], NOW);
+    expect((await getSession(db))!.queue).toEqual([]);
+    expect((await startSession(db, content, NOW)).queue).toEqual([]);
+    expect((await startRule(db, content, 'lok', NOW)).queue).toEqual([]);
+    expect((await exportBackup(db, NOW)).snapshot.removedRuleIds).toEqual(['lok']);
+    await restoreRules(db, ['lok']);
+    expect(await db.ruleStates.toArray()).toEqual(before);
+    expect((await startRule(db, content, 'lok', NOW)).queue.length).toBeGreaterThan(0);
   });
 
   it('switches a flagged exercise off without grading it', async () => {
-    await startSession(db, content, NOW);
+    await startNew();
     const { exerciseId } = await head();
     await flagExercise(db, content, ' zlá veta ', NOW);
     expect((await head()).exerciseId).not.toBe(exerciseId);
@@ -142,7 +174,7 @@ describe('session on the device', () => {
   });
 
   it('postpones and freezes', async () => {
-    await startSession(db, content, NOW);
+    await startNew();
     await answerWith('škole', 3);
     await postponeExercise(db, content, NOW);
     expect((await db.attempts.toArray()).map((a) => a.result).sort()).toEqual(['correct', 'postponed']);
@@ -152,7 +184,7 @@ describe('session on the device', () => {
   });
 
   it('counts what was confused with what', async () => {
-    await startSession(db, content, NOW);
+    await startNew();
     await answerWith('školu');
     await answerWith('školou');
     await answerWith('školou');
@@ -188,7 +220,7 @@ describe('mistakes by word', () => {
 
 describe('backup', () => {
   it('restores everything', async () => {
-    await startSession(db, content, NOW);
+    await startNew();
     await answerWith('školu');
     await answerWith('škole');
     const backup = JSON.parse(JSON.stringify(await exportBackup(db, NOW)));
@@ -197,8 +229,23 @@ describe('backup', () => {
     expect(await exportBackup(db, NOW)).toEqual(backup);
   });
 
+  it('reads a backup from an older version of the app', async () => {
+    await startNew();
+    await answerWith('škole');
+    const { snapshot, ...rest } = JSON.parse(JSON.stringify(await exportBackup(db, NOW)));
+    const { removedRuleIds: _, ...old } = snapshot;
+    old.settings.newRulesPerSession = 2;
+    old.openedLessonIds = ['A1-L01'];
+    old.session.queue = [{ ruleId: 'lok', kind: 'new' }];
+    await importBackup(db, { ...rest, snapshot: old });
+    const after = await exportBackup(db, NOW);
+    expect(after.snapshot.ruleStates).toEqual(old.ruleStates);
+    expect(after.snapshot.removedRuleIds).toEqual([]);
+    expect(after.snapshot.session).toBeUndefined();
+  });
+
   it('changes nothing when the file is not a backup', async () => {
-    await startSession(db, content, NOW);
+    await startNew();
     const before = await exportBackup(db, NOW);
     await expect(importBackup(db, { kind: 'nic' })).rejects.toThrow();
     expect(await exportBackup(db, NOW)).toEqual(before);

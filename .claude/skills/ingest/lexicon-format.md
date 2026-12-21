@@ -16,3 +16,5 @@ Vstup: `list.md` (slovo — ruský význam). Sekcie: noun / verb / adj. Jeden ri
 **adj** (7 stĺpcov): `slovo|vzor|nom.sg.m|nom.sg.f|nom.sg.n|nom.pl.ma|nom.pl.f`
 - vzor: pekný (tvrdé) / cudzí (mäkké); nom.pl.ma = mužské osoby (pekní), nom.pl.f = ostatné (pekné)
 - pozor na rytmický zákon (krátka koncovka po dlhej slabike)
+
+**forms.txt** (nové tvary slov, ktoré už v databáze sú, napríklad ďalšie pády prídavných mien): `slovo|kľúč=tvar,kľúč=tvar`. Kľúče: `aku.sg.ma`, `aku.sg.mi`, `aku.sg.f`, `gen.sg.m`, `lok.sg.f`… (ma = životné, mi = neživotné).

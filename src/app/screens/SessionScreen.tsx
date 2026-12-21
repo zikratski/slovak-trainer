@@ -10,7 +10,10 @@ import {
   flagExercise,
   freezeRule,
   postponeExercise,
-  startSession,
+  removeRules,
+  repairSession,
+  startLesson,
+  startRule,
   submitAnswer,
 } from '../../data/actions';
 import { setSession } from '../../data/db';
@@ -25,6 +28,13 @@ import { go } from '../route';
 import { autoSync } from '../syncing';
 import { exercisesCount, topicTitle } from '../text';
 
+/** Where a session was started, and where it returns. */
+function originOf({ lessonId, ruleId }: Session): { path: string; label: string } {
+  if (lessonId) return { path: 'lekcie', label: 'Späť na lekcie' };
+  if (ruleId) return { path: `pravidla/${ruleId}`, label: 'Späť na pravidlo' };
+  return { path: '', label: 'Domov' };
+}
+
 export function SessionScreen() {
   const content = useContent();
   const progress = useProgress();
@@ -35,12 +45,13 @@ export function SessionScreen() {
 
   useEffect(() => {
     // The exercise was removed or switched off by a content update: choose another one.
-    if (broken) void startSession(db, content);
+    if (broken) void repairSession(db, content);
   }, [broken, content]);
 
   const missing = !!progress && !session;
   useEffect(() => {
-    if (missing) go('');
+    // The summary clears the session after it has already gone to another screen.
+    if (missing && window.location.hash === '#/relacia') go('');
   }, [missing]);
 
   if (!progress || !session || broken) return null;
@@ -69,7 +80,7 @@ function SessionBar({ session, topic, level }: { session: Session; topic: string
   const total = session.done + session.queue.length;
   return (
     <header className="session-bar">
-      <button type="button" className="icon" aria-label="Ukončiť a pokračovať neskôr" onClick={() => go('')}>
+      <button type="button" className="icon" aria-label="Ukončiť a pokračovať neskôr" onClick={() => go(originOf(session).path)}>
         ✕
       </button>
       <div className="session-info">
@@ -88,6 +99,7 @@ function SessionBar({ session, topic, level }: { session: Session; topic: string
 }
 
 function Intro({ rule }: { rule: Rule }) {
+  const [removing, setRemoving] = useState(false);
   return (
     <>
       <main className="task">
@@ -99,7 +111,11 @@ function Intro({ rule }: { rule: Rule }) {
         <button type="button" className="primary" onClick={() => void finishIntro(db)}>
           Rozumiem, ideme cvičiť
         </button>
+        <button type="button" className="quiet" onClick={() => setRemoving(true)}>
+          Toto viem – odstrániť pravidlo
+        </button>
       </footer>
+      {removing && <RemoveSheet rule={rule} onClose={() => setRemoving(false)} />}
     </>
   );
 }
@@ -151,7 +167,7 @@ function Task({ env, session, exercise, rule }: TaskProps) {
       {body}
       {menu && (
         <TaskMenu
-          ruleId={rule.id}
+          rule={rule}
           answered={!!pending}
           introduced={env.states.has(rule.id)}
           onClose={() => setMenu(false)}
@@ -485,27 +501,28 @@ function TooEasy({ exercise }: { exercise: Exercise }) {
 // ---------- menu ----------
 
 function TaskMenu({
-  ruleId,
+  rule,
   answered,
   introduced,
   onClose,
 }: {
-  ruleId: string;
+  rule: Rule;
   answered: boolean;
   introduced: boolean;
   onClose: () => void;
 }) {
   const content = useContent();
-  const [view, setView] = useState<'menu' | 'freeze' | 'flag'>('menu');
+  const [view, setView] = useState<'menu' | 'freeze' | 'remove' | 'flag'>('menu');
   const [comment, setComment] = useState('');
   const run = (action: Promise<unknown>) => void action.then(onClose);
 
   if (view === 'freeze')
     return (
       <Sheet title="Odložiť pravidlo" onClose={onClose}>
-        <FreezeOptions onChoose={(days) => run(freezeRule(db, content, ruleId, days))} />
+        <FreezeOptions onChoose={(days) => run(freezeRule(db, content, rule.id, days))} />
       </Sheet>
     );
+  if (view === 'remove') return <RemoveSheet rule={rule} onClose={onClose} />;
   if (view === 'flag')
     return (
       <Sheet title="Chyba v úlohe" onClose={onClose}>
@@ -537,10 +554,43 @@ function TaskMenu({
               Odložiť pravidlo
             </button>
           )}
+          <button type="button" onClick={() => setView('remove')}>
+            Odstrániť pravidlo
+          </button>
         </>
       )}
       <button type="button" onClick={() => setView('flag')}>
         Chyba v úlohe
+      </button>
+    </Sheet>
+  );
+}
+
+export function RemoveSheet({
+  rule,
+  onClose,
+  onDone = onClose,
+}: {
+  rule: Rule;
+  onClose: () => void;
+  onDone?: () => void;
+}) {
+  const content = useContent();
+  return (
+    <Sheet title="Odstrániť pravidlo" onClose={onClose}>
+      <p>
+        <strong>{rule.title_sk}</strong>
+      </p>
+      <p>
+        Pravidlo zmizne z lekcií, z opakovania aj zo štatistiky. Vrátiť ho môžeš na stránke Pravidlá,
+        úplne dole.
+      </p>
+      <button
+        type="button"
+        className="primary"
+        onClick={() => void removeRules(db, content, [rule.id]).then(onDone)}
+      >
+        Odstrániť
       </button>
     </Sheet>
   );
@@ -570,6 +620,12 @@ export function FreezeOptions({ onChoose }: { onChoose: (days: number | undefine
 function Summary({ session }: { session: Session }) {
   const content = useContent();
   const { correct, almost, wrong } = session.tally;
+  const { lessonId, ruleId } = session;
+  const lesson = content.lessons.find((item) => item.id === lessonId);
+  const origin = originOf(session);
+  const again = ruleId
+    ? () => startRule(db, content, ruleId)
+    : lesson && (() => startLesson(db, content, lesson));
   useEffect(() => void autoSync(), []);
   return (
     <div className="session">
@@ -602,9 +658,19 @@ function Summary({ session }: { session: Session }) {
         )}
       </main>
       <footer className="actions">
-        <NextButton onClick={() => void setSession(db, undefined).then(() => go(''))}>
-          Domov
+        <NextButton
+          onClick={() => {
+            go(origin.path);
+            void setSession(db, undefined);
+          }}
+        >
+          {origin.label}
         </NextButton>
+        {again && session.done > 0 && (
+          <button type="button" onClick={() => void again()}>
+            {ruleId ? 'Cvičiť znova' : 'Pokračovať v lekcii'}
+          </button>
+        )}
       </footer>
     </div>
   );

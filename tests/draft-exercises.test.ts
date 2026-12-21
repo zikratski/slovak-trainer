@@ -49,6 +49,25 @@ describe('parseDraftExercises', () => {
     expect(ex!.gaps[1]!.targets).toEqual([{ lexemeId: 'volať', form: 'pres.1sg' }]);
   });
 
+  it('fills in the answer, the words and the explanation from the lexicon', () => {
+    const [one, two] = parse(
+      [
+        '@C Doplň.',
+        'C | (škola) Voláme zo ___. | = | t=škola:gen.sg',
+        'C | On ___, ___ mama. | = | t=ne:volať:pres.3sg;volať:pres.3sg',
+      ].join('\n'),
+    );
+    expect(one!.gaps[0]!.answers).toEqual(['školy']);
+    expect(one!.lemmas).toEqual(['škola', 'volať']);
+    expect(one!.explanation_sk).toBe('Škola → školy: genitív.');
+    expect(two!.gaps.map((gap) => gap.answers)).toEqual([['nevolá'], ['volá']]);
+  });
+
+  it('keeps the numbers of the others when an exercise is dropped', () => {
+    const line = 'C | Som v ___. | = | t=škola:lok.sg';
+    expect(parse(`@C Doplň.\n${line}\n-\n${line}`).map((ex) => ex.id)).toEqual(['lok-005', 'lok-007']);
+  });
+
   it('never lists an accepted answer as a mistake', () => {
     const [ex] = parse('@C Doplň.\nC | Som v ___. | škole | skole > spell: x | školy > case: y | ?=z');
     expect(ex!.diagnostics.map((d) => d.answer)).toEqual(['školy']);
@@ -58,6 +77,7 @@ describe('parseDraftExercises', () => {
     ['C | Som v ___. | škole | ?=x', 'nie je inštrukcia'],
     ['@C Doplň.\nC | Som v ___. | škole | t=dom:lok.sg | ?=x', 'nie je slovo'],
     ['@C Doplň.\nC | Som v ___. | škole', 'nie je vysvetlenie'],
+    ['@C Doplň.\nC | Som v ___. | = | t=škola:lok.xx', 'nie je tvar'],
     ['@C Doplň.\nC | Som v ___. | škole | školu > $aku | ?=x', 'nie je makro'],
   ])('rejects %j', (text) => {
     expect(() => parse(text)).toThrow(/строка \d/);

@@ -3,7 +3,6 @@ import type { Attempt, Exercise, Lesson } from './schema';
 import type { Rating, Srs } from './srs';
 import type { QueueItem, RuleState, Session, Settings } from './state';
 
-const INTRO_EXERCISES = 4;
 const FOCUS_SHARE = 0.2;
 const FOCUS_WEIGHT = 3;
 const PROMOTION_STREAK = 3;
@@ -11,8 +10,8 @@ const DEMOTION_STREAK = 2;
 /** Good answers that clear a word after a mistake, and how often such a word is preferred. */
 const WEAK_WORD_ANSWERS = 2;
 const WEAK_WORD_SHARE = 0.5;
-/** Exercises per level when a lesson is worked through; level 1 is the introduction. */
-const LESSON_STEPS = { 1: INTRO_EXERCISES, 2: 3, 3: 3, 4: 2 } as const;
+/** Exercises per level when a rule is worked through; level 1 is the introduction. */
+const RULE_STEPS = { 1: 4, 2: 3, 3: 3, 4: 2 } as const;
 
 export type RuleStates = ReadonlyMap<string, RuleState>;
 
@@ -22,7 +21,8 @@ export type Env = {
   states: RuleStates;
   settings: Settings;
   srs: Srs;
-  openedLessonIds: ReadonlySet<string>;
+  /** Rules the learner does not want to practise at all. */
+  removedRuleIds: ReadonlySet<string>;
   /** exerciseId → ISO time it was last seen */
   seen: ReadonlyMap<string, string>;
   /** Exercises switched off on this phone by "Chyba v úlohe". */
@@ -46,10 +46,23 @@ export function isDue(state: RuleState, now: Date): boolean {
   return new Date(state.card.dueAt) <= endOfDay;
 }
 
-/** Rules that can be practised: confirmed and with at least one usable exercise. */
-function isPlayable(env: Env, ruleId: string): boolean {
-  return env.content.rules.get(ruleId)?.status === 'confirmed' && usable(env, ruleId).length > 0;
+const isAsleep = (env: Env, ruleId: string): boolean => {
+  const state = env.states.get(ruleId);
+  return !!state && isFrozen(state, env.now);
+};
+
+/** Rules that can be practised: confirmed, not removed and with at least one usable exercise. */
+export function isPlayable(env: Env, ruleId: string): boolean {
+  return (
+    env.content.rules.get(ruleId)?.status === 'confirmed' &&
+    !env.removedRuleIds.has(ruleId) &&
+    usable(env, ruleId).length > 0
+  );
 }
+
+/** Rules of the lesson without the removed ones. */
+export const lessonRuleIds = (env: Env, lesson: Lesson): string[] =>
+  lesson.ruleIds.filter((ruleId) => !env.removedRuleIds.has(ruleId));
 
 function usable(env: Env, ruleId: string): Exercise[] {
   return (env.content.pools.get(ruleId) ?? []).filter(
@@ -66,47 +79,26 @@ export function dueRuleIds(env: Env): string[] {
     .map(({ id }) => id);
 }
 
-/** Rules of finished lessons that have not been introduced yet, in textbook order. */
-export function newRuleIds(env: Env): string[] {
-  return env.content.lessons
-    .filter((lesson) => env.openedLessonIds.has(lesson.id))
-    .flatMap((lesson) => lesson.ruleIds)
-    .filter((ruleId) => !env.states.has(ruleId) && isPlayable(env, ruleId));
-}
-
 /**
  * Leftovers worth keeping from an unfinished session; plain practice is simply rebuilt.
- * So is a lesson: its next steps follow from what the learner can already do.
+ * So are a lesson and the practice of one rule: they start from the lesson or the rule.
  */
 function leftoverOf(env: Env, session: Session | undefined): QueueItem[] {
-  if (session?.lessonId) return [];
+  if (session && !isReview(session)) return [];
   return (session?.queue ?? []).filter(
     (item) =>
-      item.kind !== 'extra' &&
-      isPlayable(env, item.ruleId) &&
-      !(env.states.has(item.ruleId) && isFrozen(env.states.get(item.ruleId)!, env.now)),
+      item.kind !== 'extra' && isPlayable(env, item.ruleId) && !isAsleep(env, item.ruleId),
   );
 }
 
-export type Overview = { due: number; debt: number; fresh: number; newBlocked: boolean };
-
-export function overview(env: Env, unfinished?: Session): Overview {
-  const leftover = leftoverOf(env, unfinished);
-  const inLeftover = new Set(leftover.map((item) => item.ruleId));
-  const due = dueRuleIds(env);
-  const debt = leftover.length + due.filter((id) => !inLeftover.has(id)).length;
-  return {
-    due: due.length,
-    debt,
-    fresh: newRuleIds(env).length,
-    newBlocked: debt > 2 * env.settings.sessionSize,
-  };
-}
+/** The daily review, as opposed to going through a lesson or practising one rule. */
+export const isReview = (session: Session): boolean => !session.lessonId && !session.ruleId;
 
 // ---------- building the queue ----------
 
+/** The daily review: only rules that have already been introduced in a lesson. */
 export function buildSession(env: Env, id: string, unfinished?: Session): Session {
-  const { sessionSize, newRulesPerSession } = env.settings;
+  const { sessionSize } = env.settings;
   const leftover = leftoverOf(env, unfinished).slice(0, sessionSize);
   const planned = new Set(leftover.map((item) => item.ruleId));
   const units: QueueItem[][] = leftover.map((item) => [item]);
@@ -120,27 +112,9 @@ export function buildSession(env: Env, id: string, unfinished?: Session): Sessio
     size++;
   }
 
-  if (!overview(env, unfinished).newBlocked) {
-    const fresh = newRuleIds(env).filter((ruleId) => !planned.has(ruleId));
-    for (const ruleId of fresh.slice(0, newRulesPerSession)) {
-      if (size + INTRO_EXERCISES > sessionSize) break;
-      units.push(
-        Array.from({ length: INTRO_EXERCISES }, (_, i) => ({
-          ruleId,
-          kind: 'new' as const,
-          ...(i === 0 && { intro: true }),
-        })),
-      );
-      planned.add(ruleId);
-      size += INTRO_EXERCISES;
-    }
-  }
-
-  // Rules that may be practised more: everything introduced, plus the rules introduced just now.
-  const practised = [...new Set([...env.states.keys(), ...planned])].filter((ruleId) => {
-    const state = env.states.get(ruleId);
-    return isPlayable(env, ruleId) && !(state && isFrozen(state, env.now));
-  });
+  const practised = [...env.states.keys()].filter(
+    (ruleId) => isPlayable(env, ruleId) && !isAsleep(env, ruleId),
+  );
 
   const focus = practised
     .flatMap((ruleId) => usable(env, ruleId))
@@ -163,11 +137,16 @@ export function buildSession(env: Env, id: string, unfinished?: Session): Sessio
 
 const topicOf = (env: Env) => (ruleId: string) => env.content.rules.get(ruleId)?.topicId;
 
-function newSession(env: Env, id: string, queue: QueueItem[], lessonId?: string): Session {
+function newSession(
+  env: Env,
+  id: string,
+  queue: QueueItem[],
+  source: Pick<Session, 'lessonId' | 'ruleId'> = {},
+): Session {
   return chooseCurrent(env, {
     id,
     startedAt: env.now.toISOString(),
-    ...(lessonId && { lessonId }),
+    ...source,
     queue,
     done: 0,
     gradedRuleIds: [],
@@ -181,11 +160,16 @@ function newSession(env: Env, id: string, queue: QueueItem[], lessonId?: string)
 
 const LEVELS = [1, 2, 3, 4] as const;
 
-/** Levels the learner has not managed yet; only those that have exercises. */
-function openLevels(env: Env, ruleId: string) {
+/** Levels that have exercises. */
+function levelsOf(env: Env, ruleId: string) {
   const available = new Set(usable(env, ruleId).map((exercise) => exercise.level));
+  return LEVELS.filter((level) => available.has(level));
+}
+
+/** Levels the learner has not managed yet. */
+function openLevels(env: Env, ruleId: string) {
   const best = env.states.get(ruleId)?.bestLevel ?? 0;
-  return LEVELS.filter((level) => available.has(level) && level > best);
+  return levelsOf(env, ruleId).filter((level) => level > best);
 }
 
 /** A rule is mastered for its lesson when its hardest kind of exercise has been answered well. */
@@ -198,10 +182,9 @@ export const isMastered = (env: Env, ruleId: string): boolean =>
  * continues with what is not mastered yet. A finished lesson is repeated, the weakest rule first.
  */
 export function buildLessonSession(env: Env, id: string, lesson: Lesson): Session {
-  const playable = lesson.ruleIds.filter((ruleId) => {
-    const state = env.states.get(ruleId);
-    return isPlayable(env, ruleId) && !(state && isFrozen(state, env.now));
-  });
+  const playable = lesson.ruleIds.filter(
+    (ruleId) => isPlayable(env, ruleId) && !isAsleep(env, ruleId),
+  );
   const open = playable.filter((ruleId) => !isMastered(env, ruleId));
   const stability = (ruleId: string) => env.states.get(ruleId)?.card.stability ?? 0;
   const ruleIds =
@@ -212,12 +195,7 @@ export function buildLessonSession(env: Env, id: string, lesson: Lesson): Sessio
   const mixed: QueueItem[][] = [];
   let size = 0;
   for (const ruleId of ruleIds) {
-    const isNew = !env.states.has(ruleId);
-    const levels = open.length > 0 ? openLevels(env, ruleId) : LEVELS.slice(1);
-    const steps = levels.flatMap((level) =>
-      Array.from({ length: LESSON_STEPS[level] }, (): QueueItem => ({ ruleId, kind: 'lesson', level })),
-    );
-    if (isNew && steps[0]) steps[0].intro = true;
+    const steps = ruleSteps(env, ruleId, open.length > 0 ? openLevels(env, ruleId) : LEVELS.slice(1));
     if (size > 0 && size + steps.length > env.settings.sessionSize) break;
     size += steps.length;
     basics.push(...steps.filter((step) => step.level! <= 2));
@@ -230,7 +208,21 @@ export function buildLessonSession(env: Env, id: string, lesson: Lesson): Sessio
       topicOf(env),
     ),
   );
-  return newSession(env, id, [...basics, ...sentences], lesson.id);
+  return newSession(env, id, [...basics, ...sentences], { lessonId: lesson.id });
+}
+
+function ruleSteps(env: Env, ruleId: string, levels: readonly QueueItem['level'][]): QueueItem[] {
+  const steps = levels.flatMap((level) =>
+    Array.from({ length: RULE_STEPS[level!] }, (): QueueItem => ({ ruleId, kind: 'lesson', level })),
+  );
+  if (steps[0] && !env.states.has(ruleId)) steps[0].intro = true;
+  return steps;
+}
+
+/** One rule again from the first level to the last, whenever the learner wants to return to it. */
+export function buildRuleSession(env: Env, id: string, ruleId: string): Session {
+  const queue = isPlayable(env, ruleId) ? ruleSteps(env, ruleId, levelsOf(env, ruleId)) : [];
+  return newSession(env, id, queue, { ruleId });
 }
 
 /** Keeps the order, but avoids two units of one topic (or rule) in a row when it can. */
@@ -240,23 +232,12 @@ function interleave(
 ): QueueItem[] {
   const rest = [...units];
   const queue: QueueItem[] = [];
-  const introduced = new Set<string>();
-  const introductions = new Set(
-    units.filter((unit) => unit[0]!.intro).map((unit) => unit[0]!.ruleId),
-  );
   while (rest.length > 0) {
     const last = queue.at(-1)?.ruleId;
-    // Practice of a new rule has to wait until the rule has been introduced.
-    const ready = (unit: QueueItem[]) =>
-      unit[0]!.intro || !introductions.has(unit[0]!.ruleId) || introduced.has(unit[0]!.ruleId);
-    const pick = (ok: (ruleId: string) => boolean) =>
-      rest.findIndex((unit) => ready(unit) && ok(unit[0]!.ruleId));
-    let index = last === undefined ? pick(() => true) : pick((id) => topicOf(id) !== topicOf(last));
+    const pick = (ok: (ruleId: string) => boolean) => rest.findIndex((unit) => ok(unit[0]!.ruleId));
+    let index = last === undefined ? 0 : pick((id) => topicOf(id) !== topicOf(last));
     if (index < 0) index = pick((id) => id !== last);
-    if (index < 0) index = pick(() => true);
-    const [unit] = rest.splice(Math.max(0, index), 1);
-    if (unit![0]!.intro) introduced.add(unit![0]!.ruleId);
-    queue.push(...unit!);
+    queue.push(...rest.splice(Math.max(0, index), 1)[0]!);
   }
   return queue;
 }
@@ -291,7 +272,7 @@ function selectExercise(env: Env, item: QueueItem, session: Session): Exercise |
   if (pool.length === 0) return undefined;
 
   const state = env.states.get(item.ruleId);
-  const level = item.level ?? (item.kind === 'new' ? 1 : pickLevel(env, state?.level ?? 1, pool));
+  const level = item.level ?? pickLevel(env, state?.level ?? 1, pool);
   const distance = (exercise: Exercise) => Math.abs(exercise.level - level);
   const nearest = Math.min(...pool.map(distance));
   let candidates = pool.filter((exercise) => distance(exercise) === nearest);
@@ -460,6 +441,8 @@ export function applyAnswer(
       hard ? exercise.lemmas : missedWords(exercise, answer),
     ),
     ...(bestLevel && { bestLevel }),
+    // Practising a frozen rule on purpose does not bring it back to the reviews.
+    ...(before && isFrozen(before, env.now) && { frozenUntil: before.frozenUntil }),
     track: 'grammar',
   };
   const outcome = wrong ? 'wrong' : answer.result === 'almost' ? 'almost' : 'correct';
@@ -552,7 +535,7 @@ export function postpone(
   };
 }
 
-/** Takes a frozen rule out of the running session. */
+/** Takes a frozen or removed rule out of the running session. */
 export function removeRule(env: Env, session: Session, ruleId: string): Session {
   return chooseCurrent(env, {
     ...session,

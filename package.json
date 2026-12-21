@@ -19,7 +19,9 @@
     "pages": "tsx tools/render-pages.ts",
     "compare-lexicon": "tsx tools/compare-lexicon.ts",
     "import-lexicon": "tsx tools/import-lexicon.ts",
-    "import-exercises": "tsx tools/import-exercises.ts"
+    "import-exercises": "tsx tools/import-exercises.ts",
+    "review-text": "tsx tools/render-review.ts",
+    "draft-lines": "tsx tools/draft-lines.ts"
   },
   "dependencies": {
     "dexie": "^4.4.7",

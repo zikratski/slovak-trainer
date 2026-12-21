@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { formLabel } from '../../core/forms';
 import type { DiagKind } from '../../core/schema';
 import { type Accuracy, accuracyBy, confusions, history, rate, wordErrors } from '../../core/stats';
-import { useContent } from '../data';
+import { useContent, useProgress } from '../data';
 import { db } from '../db';
 import { exercisesCount, percent, shortDate } from '../text';
 
@@ -40,8 +40,10 @@ function AccuracyRow({ label, href, value }: { label: string; href?: string; val
 
 export function Stats() {
   const content = useContent();
-  const attempts = useLiveQuery(() => db.attempts.orderBy('ts').toArray(), []);
-  if (!attempts) return null;
+  const progress = useProgress();
+  const answered = useLiveQuery(() => db.attempts.orderBy('ts').toArray(), []);
+  if (!answered || !progress) return null;
+  const attempts = answered.filter((a) => !progress.env.removedRuleIds.has(a.ruleId));
 
   const byTopic = [...accuracyBy(attempts, (a) => content.rules.get(a.ruleId)?.topicId)];
   if (byTopic.length === 0)
@@ -57,7 +59,7 @@ export function Stats() {
     .slice(0, 5);
   const words = wordErrors(attempts, content).slice(0, 10);
   const pairs = confusions(attempts, content).slice(0, 8);
-  const days = history(attempts, DAYS, new Date());
+  const days = history(answered, DAYS, new Date());
   const most = Math.max(1, ...days.map((day) => day.accuracy.total));
 
   return (

@@ -3,10 +3,10 @@ import { type Attempt, AttemptSchema } from '../core/schema';
 import { type Snapshot, SnapshotSchema } from '../core/state';
 import {
   getDeviceId,
-  getOpenedLessons,
+  getRemovedRules,
   getSession,
   getSettings,
-  setOpenedLessons,
+  setRemovedRules,
   setSession,
   setSettings,
   type TrainerDb,
@@ -28,7 +28,7 @@ export async function makeSnapshot(db: TrainerDb, now = new Date()): Promise<Sna
     savedAt: now.toISOString(),
     deviceId: await getDeviceId(db),
     settings: await getSettings(db),
-    openedLessonIds: await getOpenedLessons(db),
+    removedRuleIds: await getRemovedRules(db),
     ruleStates: await db.ruleStates.toArray(),
     seen: Object.fromEntries((await db.seen.toArray()).map((s) => [s.exerciseId, s.at])),
     flags: (await db.flags.toArray()).map(withoutSent),
@@ -67,7 +67,7 @@ export async function replaceProgress(
     await Promise.all(db.userTables.map((table) => table.clear()));
     await db.kv.put({ key: 'deviceId', value: deviceId });
     await setSettings(db, snapshot.settings);
-    await setOpenedLessons(db, snapshot.openedLessonIds);
+    await setRemovedRules(db, snapshot.removedRuleIds);
     await setSession(db, snapshot.session);
     await db.ruleStates.bulkPut(snapshot.ruleStates);
     await db.seen.bulkPut(

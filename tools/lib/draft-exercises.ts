@@ -1,9 +1,11 @@
-import { normalize, normalizeLoose } from '../../src/core/normalize';
+import { formLabel } from '../../src/core/forms';
+import { normalize, normalizeLoose, tokenize } from '../../src/core/normalize';
 import type { DiagKind, Exercise, ExerciseType, Lexeme } from '../../src/core/schema';
 
 /**
  * Exercises as Claude writes them, one per line. The format is described in
- * .claude/skills/ingest/exercise-format.md. Typical verb mistakes are added automatically.
+ * .claude/skills/ingest/exercise-format.md. Answers written as "=", typical verb mistakes, the words
+ * used and simple explanations are added automatically.
  */
 type Diagnostic = Exercise['diagnostics'][number];
 type Lexicon = ReadonlyMap<string, Lexeme>;
@@ -160,6 +162,34 @@ function genderMistakes(lexeme: Lexeme, answer: string): Mistake[] {
     }));
 }
 
+/** Words too common to say anything about what an exercise practises. */
+const COMMON_WORDS = new Set(['byť', 'a', 'to']);
+
+/** Finds the words of a text in the lexicon; a form shared by several words is left out. */
+export function wordIndex(lexicon: Lexicon) {
+  const byForm = new Map<string, Set<string>>();
+  for (const { id, lemma, forms } of lexicon.values())
+    for (const form of [lemma, ...Object.values(forms)])
+      byForm.set(normalize(form), (byForm.get(normalize(form)) ?? new Set()).add(id));
+  const idsOf = (token: string) => byForm.get(token) ?? byForm.get(token.replace(/^ne/, ''));
+  return {
+    find: (text: string): string[] => [
+      ...new Set(
+        tokenize(text).flatMap((token) => {
+          const ids = [...(idsOf(token) ?? [])];
+          return ids.length === 1 && !COMMON_WORDS.has(ids[0]!) ? ids : [];
+        }),
+      ),
+    ],
+    unknown: (text: string): string[] =>
+      tokenize(text).filter((token) => /^\p{L}+$/u.test(token) && !idsOf(token)),
+  };
+}
+
+export const EXERCISE_LINE = /^[FDCQKTRX] ?\|/;
+/** Stands for a dropped exercise, so that the others keep their numbers during a review. */
+export const DROPPED_LINE = '-';
+
 export function parseDraftExercises(
   text: string,
   lexicon: Lexicon,
@@ -170,12 +200,18 @@ export function parseDraftExercises(
   const instructions = new Map<string, string>();
   const macros = new Map<string, { kind: DiagKind; message: string }>();
   let commonTags: string[] = [];
+  let number = options.firstNumber;
+  const words = wordIndex(lexicon);
 
   text.normalize('NFC').split(/\r?\n/).forEach((raw, index) => {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
     const fail = (message: string) => new Error(`${ruleId}, строка ${index + 1}: ${message}: ${line}`);
 
+    if (line === DROPPED_LINE) {
+      number++;
+      return;
+    }
     if (line.startsWith('%')) {
       commonTags = split(line.slice(1), ',');
       return;
@@ -200,7 +236,6 @@ export function parseDraftExercises(
     const [code, textSk, answersField, ...rest] = line.split('|').map((field) => field.trim());
     const kind = TYPES[code!];
     if (!kind || !textSk || !answersField) throw fail('непонятная строка');
-    const gaps = split(answersField, ';').map((gap) => ({ answers: split(gap, ' / ') }));
     const pronounForms: string[] = [];
     const options_: Record<string, string> = {};
     const mistakes: Diagnostic[] = [];
@@ -223,6 +258,18 @@ export function parseDraftExercises(
         });
       }
     }
+
+    const targetForms = (source: string) => {
+      const [negated, id, key] = source.startsWith('ne:') ? source.split(':') : ['', ...source.split(':')];
+      const form = lexicon.get(id!)?.forms[key ?? ''];
+      if (!form) throw fail(`нет формы ${source}`);
+      return `${negated ? (id === 'byť' ? 'nie ' : 'ne') : ''}${form}`;
+    };
+    const written =
+      answersField === '='
+        ? (options_.t ?? '').split(';').map((gap) => split(gap, ',').map(targetForms).join(' '))
+        : split(answersField, ';');
+    const gaps = written.map((gap) => ({ answers: split(gap, ' / ') }));
 
     // "pracovať:pres.3sg" is a target, "ne:pracovať:pres.3sg" a negated verb, "g:loď" a gender.
     const lemmas: string[] = [];
@@ -250,6 +297,8 @@ export function parseDraftExercises(
           pronounForms.push(...PRONOUN_LIST[person]!.map((pronoun) => `${pronoun} ${right}`));
         if (person)
           explanations.push(`${capital(lexeme.lemma)}: ${PRONOUNS[person]} → ${right}.`);
+        else if (key && lexeme.forms[key])
+          explanations.push(`${capital(lexeme.lemma)} → ${lexeme.forms[key]}: ${formLabel(key)}.`);
         const replace = (wrong: string) => {
           const at = new RegExp(`(?<![\\p{L}])${right}(?![\\p{L}])`, 'iu');
           if (!at.test(first)) throw fail(`в ответе «${first}» нет формы ${right}`);
@@ -271,6 +320,7 @@ export function parseDraftExercises(
     );
     gaps[0]!.answers.push(...pronounForms.filter((form) => !gaps[0]!.answers.includes(form)));
     lemmas.push(...split(options_.l ?? '', ','));
+    lemmas.push(...words.find([textSk, ...gaps.map((gap) => gap.answers[0]!)].join(' ')));
     for (const id of lemmas) if (!lexicon.has(id)) throw fail(`нет слова ${id}`);
 
     const tags = [...new Set([...commonTags, ...split(options_.tag ?? '', ',')])];
@@ -289,7 +339,7 @@ export function parseDraftExercises(
     if (!instructionSk) throw fail('нет инструкции');
     if (!explanation) throw fail('нет объяснения');
     exercises.push({
-      id: `${ruleId}-${String(options.firstNumber + exercises.length).padStart(3, '0')}`,
+      id: `${ruleId}-${String(number++).padStart(3, '0')}`,
       ruleIds: [ruleId, ...split(options_.r ?? '', ',')],
       ...kind,
       prompt: {

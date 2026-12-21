@@ -9,6 +9,7 @@ import { parseDraftLexicon } from './lib/draft-lexicon';
  *   lexicon.txt  paradigms (lexicon-format.md), already compared and corrected
  *   words.txt    "id|русское значение" under the same section lines
  *   extra.txt    words without a paradigm: "id|lemma|pos|lessonId|значение|key=form,key=form"
+ *   forms.txt    more forms of known words, e.g. new cases of adjectives: "id|key=form,key=form"
  *   move.txt     words of the base that a lesson uses earlier: "id|lessonId"
  */
 const dataDir = resolveDataDir();
@@ -53,6 +54,13 @@ for (const { forms, aspect, gender, pos, ...word } of parseDraftLexicon(read('le
     }),
   );
 }
+const parseForms = (text = '') =>
+  Object.fromEntries(
+    text
+      .split(',')
+      .filter(Boolean)
+      .map((form) => form.split('=').map((part) => part.trim())),
+  );
 for (const [id, lemma, pos, lessonId, gloss, forms] of rows('extra.txt'))
   words.set(
     id!,
@@ -61,11 +69,16 @@ for (const [id, lemma, pos, lessonId, gloss, forms] of rows('extra.txt'))
       lemma,
       pos,
       gloss_ru: gloss,
-      forms: Object.fromEntries((forms ?? '').split(',').filter(Boolean).map((f) => f.split('='))),
+      forms: parseForms(forms),
       lessonId,
       ...common,
     }),
   );
+for (const [id, forms] of rows('forms.txt')) {
+  const word = words.get(id!);
+  if (!word) throw new Error(`Нет слова ${id}`);
+  words.set(id!, LexemeSchema.parse({ ...word, forms: { ...word.forms, ...parseForms(forms) } }));
+}
 for (const [id, lessonId] of rows('move.txt')) {
   const word = words.get(id!);
   if (!word) throw new Error(`Нет слова ${id}`);

@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { LevelSchema } from './schema';
 import { SrsCardSchema } from './srs';
 
-export const SettingsSchema = z.strictObject({
+// Unknown keys are dropped, not refused: older phones and backups still carry removed settings.
+export const SettingsSchema = z.object({
   sessionSize: z.number().int().min(5).max(200).default(30),
-  newRulesPerSession: z.number().int().min(0).max(10).default(2),
   desiredRetention: z.number().min(0.7).max(0.97).default(0.9),
   /** FSRS stability in days needed for level 1→2, 2→3 and 3→4. */
   levelThresholds: z
@@ -35,13 +35,13 @@ export const RuleStateSchema = z.strictObject({
 export type RuleState = z.infer<typeof RuleStateSchema>;
 
 /**
- * due   – scheduled review            new   – introduction of a rule
- * focus – aimed at frequent mistakes  extra – practice that fills the session
- * retry – comes back after a mistake  lesson – a step of going through a whole lesson
+ * due   – scheduled review            focus  – aimed at frequent mistakes
+ * extra – practice that fills up      retry  – comes back after a mistake
+ * lesson – a step of going through a lesson or one rule
  */
 export const QueueItemSchema = z.strictObject({
   ruleId: z.string(),
-  kind: z.enum(['due', 'new', 'focus', 'extra', 'retry', 'lesson']),
+  kind: z.enum(['due', 'focus', 'extra', 'retry', 'lesson']),
   /** Show the rule card before this exercise. */
   intro: z.boolean().optional(),
   /** Fixed level; otherwise it follows from the level of the rule. */
@@ -54,8 +54,9 @@ export type QueueItem = z.infer<typeof QueueItemSchema>;
 export const SessionSchema = z.strictObject({
   id: z.string(),
   startedAt: z.iso.datetime(),
-  /** Set when the session goes through one lesson instead of the daily mix. */
+  /** One of these is set when the session goes through a lesson or one rule, not the daily review. */
   lessonId: z.string().optional(),
+  ruleId: z.string().optional(),
   queue: z.array(QueueItemSchema),
   done: z.number().int().nonnegative(),
   /** Rules whose FSRS card has already been updated in this session. */
@@ -86,17 +87,19 @@ export const FlagSchema = z.strictObject({
 export type Flag = z.infer<typeof FlagSchema>;
 
 /** Everything needed to continue on another phone; becomes state/phone-snapshot.json. */
-export const SnapshotSchema = z.strictObject({
+export const SnapshotSchema = z.object({
   version: z.literal(1),
   savedAt: z.iso.datetime(),
   deviceId: z.string(),
   settings: SettingsSchema,
-  openedLessonIds: z.array(z.string()),
+  /** Rules the learner has removed; /ingest and /replenish make no exercises for them. */
+  removedRuleIds: z.array(z.string()).default([]),
   ruleStates: z.array(RuleStateSchema),
   /** exerciseId → when it was last seen */
   seen: z.record(z.string(), z.iso.datetime()),
   flags: z.array(FlagSchema),
-  session: SessionSchema.optional(),
+  /** An unreadable unfinished session is not worth losing the progress for. */
+  session: SessionSchema.optional().catch(undefined),
   track: z.literal('grammar'),
 });
 export type Snapshot = z.infer<typeof SnapshotSchema>;

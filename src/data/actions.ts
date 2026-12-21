@@ -5,9 +5,11 @@ import {
   type Answer,
   applyAnswer,
   buildLessonSession,
+  buildRuleSession,
   buildSession,
   chooseCurrent,
   type Env,
+  isReview,
   postpone,
   removeRule,
   unfreeze,
@@ -15,11 +17,11 @@ import {
 import { createSrs, type Srs } from '../core/srs';
 import type { Session } from '../core/state';
 import {
-  getOpenedLessons,
+  getRemovedRules,
   getSession,
   getSettings,
   newId,
-  setOpenedLessons,
+  setRemovedRules,
   setSession,
   type TrainerDb,
 } from './db';
@@ -33,9 +35,9 @@ export function getSrs(desiredRetention: number): Promise<Srs> {
 
 export async function loadEnv(db: TrainerDb, content: Content, now = new Date()): Promise<Env> {
   const settings = await getSettings(db);
-  const [states, opened, seen, flags, srs] = await Promise.all([
+  const [states, removed, seen, flags, srs] = await Promise.all([
     db.ruleStates.toArray(),
-    getOpenedLessons(db),
+    getRemovedRules(db),
     db.seen.toArray(),
     db.flags.toArray(),
     getSrs(settings.desiredRetention),
@@ -45,7 +47,7 @@ export async function loadEnv(db: TrainerDb, content: Content, now = new Date())
     states: new Map(states.map((state) => [state.ruleId, state])),
     settings,
     srs,
-    openedLessonIds: new Set(opened),
+    removedRuleIds: new Set(removed),
     seen: new Map(seen.map(({ exerciseId, at }) => [exerciseId, at])),
     flagged: new Set(
       flags
@@ -58,34 +60,31 @@ export async function loadEnv(db: TrainerDb, content: Content, now = new Date())
   };
 }
 
-/** The daily button continues this session; an older lesson is continued from its own card. */
-export const isResumable = (session: Session | undefined, now: Date): session is Session =>
-  !!session &&
-  session.queue.length > 0 &&
-  (!session.lessonId || sameDay(session.startedAt, now));
+/** The home screen continues only the daily review; a lesson is continued from its own card. */
+export const isResumable = (session: Session | undefined): session is Session =>
+  !!session && session.queue.length > 0 && isReview(session);
 
 const sameDay = (iso: string, now: Date) => new Date(iso).toDateString() === now.toDateString();
 
-/** Continues today's session; anything older is merged into a new one. */
+/** Continues today's review; anything older is merged into a new one. */
 export async function startSession(db: TrainerDb, content: Content, now = new Date()) {
   const env = await loadEnv(db, content, now);
   const unfinished = await getSession(db);
   const session =
-    unfinished && unfinished.queue.length > 0 && sameDay(unfinished.startedAt, now)
+    isResumable(unfinished) && sameDay(unfinished.startedAt, now)
       ? chooseCurrent(env, unfinished)
       : buildSession(env, newId(), unfinished);
   await setSession(db, session);
   return session;
 }
 
-/** Opens the lesson and goes through it, or continues where the learner stopped. */
+/** Goes through the lesson, or continues where the learner stopped. */
 export async function startLesson(
   db: TrainerDb,
   content: Content,
   lesson: Lesson,
   now = new Date(),
 ) {
-  await openLesson(db, lesson.id);
   const env = await loadEnv(db, content, now);
   const running = await getSession(db);
   const session =
@@ -94,6 +93,29 @@ export async function startLesson(
       : buildLessonSession(env, newId(), lesson);
   await setSession(db, session);
   return session;
+}
+
+/** Practises one rule, however well it is known already. */
+export async function startRule(
+  db: TrainerDb,
+  content: Content,
+  ruleId: string,
+  now = new Date(),
+) {
+  const env = await loadEnv(db, content, now);
+  const running = await getSession(db);
+  const session =
+    running?.ruleId === ruleId && running.queue.length > 0
+      ? chooseCurrent(env, running)
+      : buildRuleSession(env, newId(), ruleId);
+  await setSession(db, session);
+  return session;
+}
+
+/** The current exercise is gone after a content update: the session goes on with another one. */
+export async function repairSession(db: TrainerDb, content: Content, now = new Date()) {
+  const session = await getSession(db);
+  if (session) await setSession(db, chooseCurrent(await loadEnv(db, content, now), session));
 }
 
 async function current(db: TrainerDb, content: Content, now: Date) {
@@ -231,12 +253,30 @@ export async function unfreezeRule(db: TrainerDb, ruleId: string, now = new Date
   if (state) await db.ruleStates.put(unfreeze(state, now));
 }
 
-export async function openLesson(db: TrainerDb, lessonId: string) {
-  await setOpenedLessons(db, [...(await getOpenedLessons(db)), lessonId]);
-}
-export async function closeLesson(db: TrainerDb, lessonId: string) {
-  await setOpenedLessons(
+/**
+ * Removes rules from lessons, reviews and statistics. Answers and progress stay stored, so a rule
+ * that is brought back goes on where it stopped.
+ */
+export async function removeRules(
+  db: TrainerDb,
+  content: Content,
+  ruleIds: string[],
+  now = new Date(),
+) {
+  await setRemovedRules(db, [...(await getRemovedRules(db)), ...ruleIds]);
+  const session = await getSession(db);
+  if (!session) return;
+  const env = await loadEnv(db, content, now);
+  await setSession(
     db,
-    (await getOpenedLessons(db)).filter((id) => id !== lessonId),
+    ruleIds.reduce((rest, ruleId) => removeRule(env, rest, ruleId), session),
+  );
+}
+
+export async function restoreRules(db: TrainerDb, ruleIds: string[]) {
+  const removed = await getRemovedRules(db);
+  await setRemovedRules(
+    db,
+    removed.filter((id) => !ruleIds.includes(id)),
   );
 }

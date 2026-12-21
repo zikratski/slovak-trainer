@@ -73,6 +73,10 @@ describe('errors', () => {
       void (c.exercises[0]!.prompt.text_sk = 'Som v ___ a ___.')],
     ['level does not fit the type', /должен быть уровня 2/, (c) =>
       void (c.exercises[0]!.level = 3)],
+    ['two diagnoses for one answer', /диагностика «školu» не срабатывает/, (c) =>
+      void c.exercises[0]!.diagnostics.push({
+        gap: 0, answer: 'školu', kind: 'other', message_sk: 'Iná správa.',
+      })],
     ['incomplete paradigm', /неполная парадигма, нет: gen\.pl/, (c) =>
       void delete c.lexemes[0]!.forms['gen.pl']],
     ['unknown form key', /непонятный ключ формы lokal/, (c) =>

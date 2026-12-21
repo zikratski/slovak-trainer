@@ -63,10 +63,10 @@ export const getSettings = async (db: TrainerDb): Promise<Settings> =>
 export const setSettings = (db: TrainerDb, settings: Settings) =>
   write(db, 'settings', SettingsSchema.parse(settings));
 
-export const getOpenedLessons = async (db: TrainerDb): Promise<string[]> =>
-  (await read(db, 'openedLessons', z.array(z.string()))) ?? [];
-export const setOpenedLessons = (db: TrainerDb, ids: string[]) =>
-  write(db, 'openedLessons', [...new Set(ids)]);
+export const getRemovedRules = async (db: TrainerDb): Promise<string[]> =>
+  (await read(db, 'removedRules', z.array(z.string()))) ?? [];
+export const setRemovedRules = (db: TrainerDb, ids: string[]) =>
+  write(db, 'removedRules', [...new Set(ids)]);
 
 export const getSession = (db: TrainerDb): Promise<Session | undefined> =>
   read(db, 'session', SessionSchema);

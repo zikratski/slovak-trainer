@@ -10,14 +10,12 @@ import { db } from '../db';
 
 type Form = {
   sessionSize: string;
-  newRulesPerSession: string;
   retention: string;
   thresholds: [string, string, string];
 };
 
 const toForm = (settings: Settings): Form => ({
   sessionSize: String(settings.sessionSize),
-  newRulesPerSession: String(settings.newRulesPerSession),
   retention: String(Math.round(settings.desiredRetention * 100)),
   thresholds: settings.levelThresholds.map(String) as Form['thresholds'],
 });
@@ -27,7 +25,6 @@ const numberOf = (text: string) => (text.trim() === '' ? Number.NaN : Number(tex
 const parseForm = (form: Form) =>
   SettingsSchema.safeParse({
     sessionSize: numberOf(form.sessionSize),
-    newRulesPerSession: numberOf(form.newRulesPerSession),
     desiredRetention: numberOf(form.retention) / 100,
     levelThresholds: form.thresholds.map(numberOf),
   });
@@ -80,12 +77,6 @@ function SettingsForm({ settings }: { settings: Settings }) {
       }}
     >
       {field('Počet úloh v relácii', form.sessionSize, (v) => set({ sessionSize: v }), '5 – 200')}
-      {field(
-        'Nové pravidlá v jednej relácii',
-        form.newRulesPerSession,
-        (v) => set({ newRulesPerSession: v }),
-        '0 – 10',
-      )}
       {field('Cieľ zapamätania v %', form.retention, (v) => set({ retention: v }), '70 – 97')}
       <fieldset>
         <legend>Stabilita potrebná na vyššiu úroveň (dni)</legend>
