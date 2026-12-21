@@ -103,7 +103,7 @@ function verbMistakes(lexeme: Lexeme, person: string, negative: boolean): Mistak
     add(byClass(stem, { '3pl': 'ia' }), 'other', `Rozumieť má pre „oni“ koncovku -ejú: ${right}.`);
     add(byClass(stem, { '3pl': 'iejú' }), 'other', `Pre „oni“ je tu -ejú, nie -iejú: ${right}.`);
   } else if (lexeme.vzor === 'hovoriť') {
-    const stem = lemma.slice(0, -'iť'.length);
+    const stem = lemma.replace(/(iť|ieť)$/, ''); // hovoriť, but also myslieť
     add(
       byClass(stem, { '1sg': 'iem', '2sg': 'ieš', '3sg': 'ie', '1pl': 'ieme', '2pl': 'iete' }),
       'other',
