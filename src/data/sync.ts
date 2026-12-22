@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { type Attempt, AttemptSchema } from '../core/schema';
+import { type Attempt, AttemptSchema, type ReadingAnswer, ReadingAnswerSchema } from '../core/schema';
 import { type Snapshot, SnapshotSchema } from '../core/state';
 import { makeSnapshot, replaceProgress, withoutSent } from './backup';
 import { getDeviceId, type TrainerDb } from './db';
@@ -20,7 +20,11 @@ export const SyncStateSchema = z.object({
   snapshotBody: z.string().optional(),
   /** A batch being uploaded; it keeps its path, so a repeated upload cannot create a copy. */
   outbox: z
-    .object({ table: z.enum(['attempts', 'flags']), path: z.string(), ids: z.array(z.string()) })
+    .object({
+      table: z.enum(['attempts', 'flags', 'readings']),
+      path: z.string(),
+      ids: z.array(z.string()),
+    })
     .optional(),
   /** Progress of another device that the learner has to decide about. */
   conflict: z.object({ sha: z.string(), savedAt: z.string() }).optional(),
@@ -47,7 +51,12 @@ export const removeToken = (db: TrainerDb) => db.device.delete('token');
 
 export const unsentCount = async (db: TrainerDb): Promise<number> =>
   (await db.attempts.where('sent').equals(0).count()) +
-  (await db.flags.where('sent').equals(0).count());
+  (await db.flags.where('sent').equals(0).count()) +
+  (await db.readings.where('sent').equals(0).count());
+
+const LOG_MESSAGE = { attempts: 'Log attempts', flags: 'Log flags', readings: 'Log reading' };
+/** Answers are appended line by line; flags are one JSON list. */
+const isLines = (table: keyof typeof LOG_MESSAGE) => table !== 'flags';
 
 /** Windows does not allow ":" in file names, and the repository is cloned there. */
 const fileTime = (now: Date) => now.toISOString().replaceAll(/[:.]/g, '-');
@@ -55,13 +64,13 @@ const fileTime = (now: Date) => now.toISOString().replaceAll(/[:.]/g, '-');
 // ---------- upload ----------
 
 async function pushLogs(db: TrainerDb, github: GitHub, now: Date): Promise<void> {
-  for (const table of ['attempts', 'flags'] as const) {
+  for (const table of ['attempts', 'flags', 'readings'] as const) {
     let { outbox } = await getSyncState(db);
     if (outbox) await pushBatch(db, github, outbox);
     for (;;) {
       const ids = (await db[table].where('sent').equals(0).limit(BATCH).primaryKeys()) as string[];
       if (ids.length === 0) break;
-      const extension = table === 'attempts' ? 'jsonl' : 'json';
+      const extension = isLines(table) ? 'jsonl' : 'json';
       const path = `logs/${table}/${await getDeviceId(db)}/${fileTime(now)}-${ids[0]!.slice(0, 6)}.${extension}`;
       outbox = { table, path, ids };
       await updateSyncState(db, { outbox });
@@ -72,16 +81,16 @@ async function pushLogs(db: TrainerDb, github: GitHub, now: Date): Promise<void>
 
 async function pushBatch(db: TrainerDb, github: GitHub, outbox: NonNullable<SyncState['outbox']>) {
   const { table, path, ids } = outbox;
-  const rows = (await db[table].bulkGet(ids)).filter((row) => row !== undefined).map(withoutSent);
+  const stored: ({ ts: string; sent: 0 | 1 } | undefined)[] = await db[table].bulkGet(ids);
+  const rows = stored.filter((row) => row !== undefined).map(withoutSent);
   if (rows.length > 0) {
     rows.sort((a, b) => a.ts.localeCompare(b.ts));
-    const text =
-      table === 'attempts'
-        ? rows.map((row) => `${JSON.stringify(row)}\n`).join('')
-        : `${JSON.stringify(rows, null, 2)}\n`;
+    const text = isLines(table)
+      ? rows.map((row) => `${JSON.stringify(row)}\n`).join('')
+      : `${JSON.stringify(rows, null, 2)}\n`;
     await retryConflict(async () => {
       try {
-        await github.write(path, text, table === 'attempts' ? 'Log attempts' : 'Log flags');
+        await github.write(path, text, LOG_MESSAGE[table]);
       } catch (cause) {
         // The earlier upload may have arrived although its answer got lost.
         if (!isConflict(cause) || (await github.sha(path)) === undefined) throw cause;
@@ -153,23 +162,34 @@ export async function restore(db: TrainerDb, github: GitHub, now = new Date()): 
   if (!sha || !text) throw new GitHubError('access', 404);
   const snapshot = SnapshotSchema.parse(JSON.parse(text));
 
-  const paths = await github.tree('logs/attempts', await github.head());
-  const attempts = new Map<string, Attempt>();
-  await inParallel(paths, async (path) => {
-    for (const line of ((await github.read(path)) ?? '').split('\n')) {
-      const attempt = parseLine(line);
-      if (attempt) attempts.set(attempt.id, attempt);
-    }
-  });
-  await replaceProgress(db, snapshot, [...attempts.values()], () => 1);
+  const head = await github.head();
+  const attempts = await readLines(github, await github.tree('logs/attempts', head), AttemptSchema);
+  const readings = await readLines(github, await github.tree('logs/readings', head), ReadingAnswerSchema);
+  await replaceProgress(db, snapshot, attempts, () => 1, readings);
   // The phone now continues this progress, so the next change has to be uploaded.
   await updateSyncState(db, { snapshotSha: sha, snapshotBody: undefined, conflict: undefined });
 }
 
-function parseLine(line: string): Attempt | undefined {
+/** All valid lines of the logs, each id once. */
+async function readLines<T extends Attempt | ReadingAnswer>(
+  github: GitHub,
+  paths: string[],
+  schema: z.ZodType<T>,
+): Promise<T[]> {
+  const rows = new Map<string, T>();
+  await inParallel(paths, async (path) => {
+    for (const line of ((await github.read(path)) ?? '').split('\n')) {
+      const row = parseLine(line, schema);
+      if (row) rows.set(row.id, row);
+    }
+  });
+  return [...rows.values()];
+}
+
+function parseLine<T>(line: string, schema: z.ZodType<T>): T | undefined {
   if (!line.trim()) return undefined;
   try {
-    return AttemptSchema.safeParse(JSON.parse(line)).data;
+    return schema.safeParse(JSON.parse(line)).data;
   } catch {
     return undefined;
   }

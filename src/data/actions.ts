@@ -171,7 +171,7 @@ function diagnosisOf(result: CheckResult): Attempt['diagnosis'] {
 export async function commitAnswer(
   db: TrainerDb,
   content: Content,
-  choice: { rating?: 2 | 3 | 4; knew?: boolean; slip?: boolean } = {},
+  choice: { rating?: 2 | 3 | 4; knew?: boolean; slip?: boolean; misread?: boolean } = {},
   now = new Date(),
 ): Promise<void> {
   const found = await current(db, content, now);
@@ -183,6 +183,8 @@ export async function commitAnswer(
     answer = { result: choice.knew ? 'too_easy_knew' : 'too_easy_didnt', given: [], hintUsed };
   } else if (choice.slip) {
     answer = { result: 'correct', given, hintUsed, slip: true };
+  } else if (choice.misread) {
+    answer = { result: 'correct', given, hintUsed, misread: true };
   } else {
     const result = check(exercise, given, content.lexicon);
     answer = { result: result.result, given, hintUsed, diagnosis: diagnosisOf(result) };

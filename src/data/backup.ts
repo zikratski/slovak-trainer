@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { type Attempt, AttemptSchema } from '../core/schema';
+import { type Attempt, AttemptSchema, type ReadingAnswer, ReadingAnswerSchema } from '../core/schema';
 import { type Snapshot, SnapshotSchema } from '../core/state';
 import {
   getDeviceId,
@@ -16,6 +16,8 @@ const BackupSchema = z.strictObject({
   kind: z.literal('slovak-trainer-backup'),
   snapshot: SnapshotSchema,
   attempts: z.array(AttemptSchema),
+  /** Answers to reading questions; older backups have none. */
+  readings: z.array(ReadingAnswerSchema).default([]),
 });
 export type Backup = z.infer<typeof BackupSchema>;
 
@@ -42,18 +44,20 @@ export async function exportBackup(db: TrainerDb, now = new Date()): Promise<Bac
     kind: 'slovak-trainer-backup',
     snapshot: await makeSnapshot(db, now),
     attempts: (await db.attempts.toArray()).map(withoutSent),
+    readings: (await db.readings.toArray()).map(withoutSent),
   });
 }
 
 /** Replaces all progress on this phone. Invalid data throws before anything is changed. */
 export async function importBackup(db: TrainerDb, json: unknown): Promise<void> {
-  const { snapshot, attempts } = BackupSchema.parse(json);
+  const { snapshot, attempts, readings } = BackupSchema.parse(json);
   // Uploaded entries keep their mark, so that a restore does not upload them twice.
   const sent = new Set([
     ...(await db.attempts.where('sent').equals(1).primaryKeys()),
     ...(await db.flags.where('sent').equals(1).primaryKeys()),
+    ...(await db.readings.where('sent').equals(1).primaryKeys()),
   ]);
-  await replaceProgress(db, snapshot, attempts, (id) => (sent.has(id) ? 1 : 0));
+  await replaceProgress(db, snapshot, attempts, (id) => (sent.has(id) ? 1 : 0), readings);
 }
 
 export async function replaceProgress(
@@ -61,6 +65,7 @@ export async function replaceProgress(
   snapshot: Snapshot,
   attempts: Attempt[],
   sentMark: (id: string) => 0 | 1,
+  readings: ReadingAnswer[] = [],
 ): Promise<void> {
   await db.transaction('rw', db.userTables, async () => {
     const deviceId = await getDeviceId(db);
@@ -75,5 +80,6 @@ export async function replaceProgress(
     );
     await db.flags.bulkPut(snapshot.flags.map((f) => ({ ...f, sent: sentMark(f.id) })));
     await db.attempts.bulkPut(attempts.map((a) => ({ ...a, sent: sentMark(a.id) })));
+    await db.readings.bulkPut(readings.map((r) => ({ ...r, sent: sentMark(r.id) })));
   });
 }

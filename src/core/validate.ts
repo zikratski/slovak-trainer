@@ -11,6 +11,8 @@ import {
   type Lesson,
   type Lexeme,
   LexemeSchema,
+  type ReadingText,
+  ReadingTextSchema,
   type Rule,
   RuleSchema,
 } from './schema';
@@ -78,6 +80,7 @@ export function validateContent(files: readonly ContentFile[]): Issue[] {
   const rules: Located<Rule>[] = [];
   const lexemes: Located<Lexeme>[] = [];
   const exercises: Located<Exercise>[] = [];
+  const texts: Located<ReadingText>[] = [];
   const topicIds = new Set<string>();
   let curriculumPath: string | undefined;
 
@@ -101,6 +104,9 @@ export function validateContent(files: readonly ContentFile[]): Issue[] {
       lexemes.push(...parseList(LexemeSchema, file));
     } else if (file.path.startsWith('exercises/')) {
       exercises.push(...parseList(ExerciseSchema, file));
+    } else if (file.path.startsWith('texts/')) {
+      const reading = parse(ReadingTextSchema, file.path, file.json);
+      if (reading) texts.push({ path: file.path, value: reading });
     } else if (file.path !== 'manifest.json') {
       add('error', file.path, undefined, 'неизвестный файл');
     }
@@ -118,6 +124,7 @@ export function validateContent(files: readonly ContentFile[]): Issue[] {
   const ruleById = index(rules);
   const lexemeById = index(lexemes);
   index(exercises);
+  index(texts);
 
   /** Slovak text must not contain Czech letters or Cyrillic look-alikes. */
   function checkSlovak(path: string, id: string, texts: (string | undefined)[]) {
@@ -326,6 +333,37 @@ export function validateContent(files: readonly ContentFile[]): Issue[] {
   if (unverified.size > 0) {
     const words = [...unverified].join(', ');
     add('warning', 'lexicon/', undefined, `слова ждут подтверждения (${unverified.size}): ${words}`);
+  }
+
+  for (const { path, value: reading } of texts) {
+    if (path !== `texts/${reading.id}.json`)
+      add('error', path, reading.id, `текст должен лежать в texts/${reading.id}.json`);
+    if (reading.lessonId && !lessons.has(reading.lessonId))
+      add('error', path, reading.id, `нет урока ${reading.lessonId}`);
+    checkSlovak(path, reading.id, [reading.title_sk, reading.topic_sk, reading.body_sk]);
+    const questionIds = new Set<string>();
+    for (const question of reading.questions) {
+      const where = `${reading.id}/${question.id}`;
+      if (questionIds.has(question.id)) add('error', path, where, 'id вопроса повторяется');
+      questionIds.add(question.id);
+      checkSlovak(path, where, [question.explanation_sk]);
+      if (question.type === 'choice') {
+        checkSlovak(path, where, [question.question_sk, ...question.options]);
+        if (question.answer >= question.options.length)
+          add('error', path, where, 'номер верного варианта больше числа вариантов');
+        if (new Set(question.options.map(normalize)).size !== question.options.length)
+          add('error', path, where, 'варианты повторяются');
+      } else if (question.type === 'truefalse') {
+        checkSlovak(path, where, [question.statement_sk]);
+      } else {
+        checkSlovak(path, where, [question.question_sk, ...question.answers]);
+        for (const answer of question.answers)
+          if (tokenize(answer).length > 4)
+            add('warning', path, where, `длинный короткий ответ: ${answer}`);
+      }
+    }
+    if (reading.questions.length < 3)
+      add('warning', path, reading.id, 'меньше трёх вопросов к тексту');
   }
 
   return issues;

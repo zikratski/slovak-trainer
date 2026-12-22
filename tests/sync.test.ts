@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseContent } from '../src/core/content';
+import type { ReadingQuestion, ReadingText } from '../src/core/schema';
 import { commitAnswer, startRule, submitAnswer } from '../src/data/actions';
 import { exportBackup } from '../src/data/backup';
 import { getSession, TrainerDb } from '../src/data/db';
+import { answerReading } from '../src/data/reading';
 import { connectGitHub, type GitHubError, toBase64 } from '../src/data/github';
 import {
   getSyncState,
@@ -130,6 +132,35 @@ describe('sync', () => {
     const snapshot = JSON.parse(remote.files.get('state/phone-snapshot.json')!);
     expect(snapshot.ruleStates).toHaveLength(1);
     expect((await getSyncState(phone)).lastSyncAt).toBe(later(1).toISOString());
+  });
+
+  it('uploads reading answers and brings them to a new phone', async () => {
+    const remote = fakeGitHub(contentFiles());
+    await sync(phone, remote.github, { now: NOW });
+    await practise(phone, ['škole']);
+    const question: ReadingQuestion = { id: 'q1', type: 'truefalse', statement_sk: 'Áno.', answer: true };
+    const text: ReadingText = {
+      id: 'park',
+      title_sk: 'Park',
+      level: 'A1',
+      source: 'free',
+      body_sk: 'Text.',
+      questions: [question],
+      createdAt: '2026-12-22',
+      version: 1,
+      status: 'active',
+      track: 'reading',
+    };
+    await answerReading(phone, text, question, 'true', NOW);
+    expect(await unsentCount(phone)).toBe(2);
+    await sync(phone, remote.github, { now: later(1) });
+    expect(await unsentCount(phone)).toBe(0);
+    expect(remote.logged('readings').map((line) => JSON.parse(line).correct)).toEqual([true]);
+
+    const second = newPhone();
+    await sync(second, remote.github, { now: later(2) });
+    expect(await second.readings.count()).toBe(1);
+    expect(await unsentCount(second)).toBe(0);
   });
 
   it('uses file names that Windows accepts', async () => {

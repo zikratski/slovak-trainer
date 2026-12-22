@@ -3,6 +3,7 @@ import { ContentProvider } from './data';
 import { useRoute } from './route';
 import { Home } from './screens/Home';
 import { Lessons } from './screens/Lessons';
+import { Reading } from './screens/Reading';
 import { Reports } from './screens/Reports';
 import { RuleDetail, Rules } from './screens/Rules';
 import { SessionScreen } from './screens/SessionScreen';
@@ -12,9 +13,9 @@ import { Stats } from './screens/Stats';
 const TABS = [
   ['', 'Domov'],
   ['lekcie', 'Lekcie'],
+  ['citanie', 'Čítanie'],
   ['pravidla', 'Pravidlá'],
   ['statistika', 'Štatistika'],
-  ['nastavenia', 'Nastavenia'],
 ] as const;
 
 function Screen({ route }: { route: string[] }) {
@@ -22,6 +23,8 @@ function Screen({ route }: { route: string[] }) {
   switch (screen) {
     case 'lekcie':
       return <Lessons />;
+    case 'citanie':
+      return <Reading key={param} textId={param} />;
     case 'pravidla':
       return param ? <RuleDetail key={param} ruleId={param} /> : <Rules />;
     case 'statistika':

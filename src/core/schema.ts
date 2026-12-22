@@ -160,11 +160,77 @@ export const AttemptSchema = z.strictObject({
   hintUsed: z.boolean(),
   /** Typed wrong by accident: counts as correct, `given` keeps what was typed. */
   slip: z.literal(true).optional(),
+  /** Misread the task but knew the grammar: counts as correct, like a slip. */
+  misread: z.literal(true).optional(),
   /** How a correct answer felt, also when it did not count for FSRS. */
   felt: z.enum(['hard', 'easy']).optional(),
   track,
 });
 
+// ---------- reading ----------
+
+const readingTrack = z.literal('reading');
+const questionBase = { id, explanation_sk: text.optional() };
+
+/** Questions are checked by the app without AI, so each has a fixed answer. */
+export const ReadingQuestionSchema = z.discriminatedUnion('type', [
+  z.strictObject({
+    ...questionBase,
+    type: z.literal('choice'),
+    question_sk: text,
+    options: z.array(text).min(2),
+    /** Index of the right option. */
+    answer: z.number().int().nonnegative(),
+  }),
+  z.strictObject({
+    ...questionBase,
+    type: z.literal('truefalse'),
+    statement_sk: text,
+    answer: z.boolean(),
+  }),
+  z.strictObject({
+    ...questionBase,
+    type: z.literal('short'),
+    question_sk: text,
+    /** All accepted answers of 1–3 words. */
+    answers: z.array(text).min(1),
+  }),
+]);
+
+export const ReadingTextSchema = z.strictObject({
+  id,
+  title_sk: text,
+  /** CEFR level of the language: A1, A2… */
+  level: z.enum(['A1', 'A2', 'B1', 'B2', 'C1']),
+  /** The textbook lesson the text builds on, if any. */
+  lessonId: id.optional(),
+  topic_sk: text.optional(),
+  source: z.enum(['textbook', 'free']),
+  /** Paragraphs separated by an empty line. */
+  body_sk: text,
+  questions: z.array(ReadingQuestionSchema).min(1),
+  createdAt: isoDate,
+  version: z.number().int().positive(),
+  status: z.enum(['active', 'disabled']),
+  track: readingTrack,
+});
+
+/** One answer to a reading question. Only for statistics: texts are not repeated. */
+export const ReadingAnswerSchema = z.strictObject({
+  id: text,
+  ts: z.iso.datetime(),
+  textId: id,
+  textVersion: z.number().int().positive(),
+  questionId: id,
+  questionType: z.enum(['choice', 'truefalse', 'short']),
+  given: z.string(),
+  correct: z.boolean(),
+  track: readingTrack,
+});
+
+export type ReadingQuestion = z.infer<typeof ReadingQuestionSchema>;
+export type ReadingText = z.infer<typeof ReadingTextSchema>;
+export type ReadingAnswer = z.infer<typeof ReadingAnswerSchema>;
 export type Lesson = z.infer<typeof LessonSchema>;
 export type Curriculum = z.infer<typeof CurriculumSchema>;
 export type Rule = z.infer<typeof RuleSchema>;

@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { z } from 'zod';
-import type { Attempt } from '../core/schema';
+import type { Attempt, ReadingAnswer } from '../core/schema';
 import {
   DEFAULT_SETTINGS,
   type Flag,
@@ -21,6 +21,7 @@ export class TrainerDb extends Dexie {
   declare seen: Table<{ exerciseId: string; at: string }, string>;
   declare attempts: Table<Unsent<Attempt>, string>;
   declare flags: Table<Unsent<Flag>, string>;
+  declare readings: Table<Unsent<ReadingAnswer>, string>;
   declare kv: Table<{ key: string; value: unknown }, string>;
   /** The GitHub token and the sync bookkeeping. Never part of a backup or an upload. */
   declare device: Table<{ key: string; value: unknown }, string>;
@@ -37,11 +38,12 @@ export class TrainerDb extends Dexie {
       kv: 'key',
     });
     this.version(2).stores({ device: 'key', reports: 'path' });
+    this.version(3).stores({ readings: 'id, ts, textId, sent' });
   }
 
   /** Tables with the learner's progress, as opposed to downloads and facts about the device. */
   get userTables(): Table[] {
-    return [this.ruleStates, this.seen, this.attempts, this.flags, this.kv];
+    return [this.ruleStates, this.seen, this.attempts, this.flags, this.readings, this.kv];
   }
 }
 

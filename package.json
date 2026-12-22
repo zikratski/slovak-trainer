@@ -21,7 +21,9 @@
     "import-lexicon": "tsx tools/import-lexicon.ts",
     "import-exercises": "tsx tools/import-exercises.ts",
     "review-text": "tsx tools/render-review.ts",
-    "draft-lines": "tsx tools/draft-lines.ts"
+    "draft-lines": "tsx tools/draft-lines.ts",
+    "anki-words": "tsx tools/anki-words.ts",
+    "text-words": "tsx tools/text-words.ts"
   },
   "dependencies": {
     "dexie": "^4.4.7",

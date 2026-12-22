@@ -127,6 +127,16 @@ describe('session on the device', () => {
     expect((await getSession(db))!.tally).toEqual({ correct: 1, almost: 0, wrong: 0 });
   });
 
+  it('a misread task is saved as a correct answer', async () => {
+    await startNew();
+    await submitAnswer(db, ['školu']);
+    await commitAnswer(db, content, { misread: true }, NOW);
+    const [attempt] = await db.attempts.toArray();
+    expect(attempt).toMatchObject({ result: 'correct', misread: true, given: ['školu'] });
+    expect(attempt!.slip).toBeUndefined();
+    expect(attempt!.diagnosis).toBeUndefined();
+  });
+
   it('starts a new review on the next day with the leftovers first', async () => {
     await startNew();
     await answerWith('školu');

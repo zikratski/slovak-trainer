@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { formLabel } from '../../core/forms';
-import type { DiagKind } from '../../core/schema';
+import type { DiagKind, ReadingAnswer, ReadingText } from '../../core/schema';
+import { progressOf } from '../../core/reading';
 import { type Accuracy, accuracyBy, confusions, history, rate, wordErrors } from '../../core/stats';
 import { useContent, useProgress } from '../data';
 import { db } from '../db';
@@ -42,11 +43,13 @@ export function Stats() {
   const content = useContent();
   const progress = useProgress();
   const answered = useLiveQuery(() => db.attempts.orderBy('ts').toArray(), []);
-  if (!answered || !progress) return null;
+  const readings = useLiveQuery(() => db.readings.toArray(), []);
+  if (!answered || !progress || !readings) return null;
   const attempts = answered.filter((a) => !progress.env.removedRuleIds.has(a.ruleId));
 
   const byTopic = [...accuracyBy(attempts, (a) => content.rules.get(a.ruleId)?.topicId)];
-  if (byTopic.length === 0)
+  const reading = readingSection(readings, [...content.texts.values()]);
+  if (byTopic.length === 0 && !reading)
     return (
       <main className="page">
         <h1>Štatistika</h1>
@@ -61,6 +64,8 @@ export function Stats() {
   const pairs = confusions(attempts, content).slice(0, 8);
   const days = history(answered, DAYS, new Date());
   const most = Math.max(1, ...days.map((day) => day.accuracy.total));
+  const slips = attempts.filter((a) => a.slip).length;
+  const misreads = attempts.filter((a) => a.misread).length;
 
   return (
     <main className="page">
@@ -87,6 +92,8 @@ export function Stats() {
       <p className="legend">
         <span className="key good" /> bez chyby <span className="key bad" /> s chybou
       </p>
+
+      {reading}
 
       <h2>Presnosť podľa tém</h2>
       <ul className="plain">
@@ -135,6 +142,25 @@ export function Stats() {
         </>
       )}
 
+      {slips + misreads > 0 && (
+        <>
+          <h2>Uznané chyby</h2>
+          <p className="note">
+            Chyby, ktoré si označil ako „vedel som to“. Počítajú sa ako správne.
+          </p>
+          <ul className="plain pairs">
+            <li>
+              <span>Preklep</span>
+              <span>{slips}×</span>
+            </li>
+            <li>
+              <span>Nepochopená úloha</span>
+              <span>{misreads}×</span>
+            </li>
+          </ul>
+        </>
+      )}
+
       {pairs.length > 0 && (
         <>
           <h2>Časté chyby</h2>
@@ -153,5 +179,41 @@ export function Stats() {
         </>
       )}
     </main>
+  );
+}
+
+const QUESTION_TYPE = {
+  choice: 'Výber odpovede',
+  truefalse: 'Pravda / nepravda',
+  short: 'Krátka odpoveď',
+} as const;
+
+/** Reading is counted apart from grammar: the texts are not repeated. */
+function readingSection(readings: ReadingAnswer[], texts: ReadingText[]) {
+  if (readings.length === 0) return null;
+  const done = texts.filter((text) => progressOf(text, readings).done).length;
+  const byType = (Object.keys(QUESTION_TYPE) as (keyof typeof QUESTION_TYPE)[])
+    .map((type) => {
+      const mine = readings.filter((r) => r.questionType === type);
+      const correct = mine.filter((r) => r.correct).length;
+      const value: Accuracy = {
+        total: mine.length,
+        correct,
+        almost: 0,
+        wrong: mine.length - correct,
+      };
+      return [type, value] as const;
+    })
+    .filter(([, value]) => value.total > 0);
+  return (
+    <>
+      <h2>Čítanie</h2>
+      <p>Prečítané texty: {done}</p>
+      <ul className="plain">
+        {byType.map(([type, value]) => (
+          <AccuracyRow key={type} label={QUESTION_TYPE[type]} value={value} />
+        ))}
+      </ul>
+    </>
   );
 }

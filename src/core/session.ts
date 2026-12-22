@@ -319,6 +319,8 @@ export type Answer = {
   rating?: 2 | 3 | 4;
   /** The mistake was only a slip of the finger; result is then 'correct'. */
   slip?: boolean;
+  /** The task was misread, the grammar was known; result is then 'correct'. */
+  misread?: boolean;
   given: string[];
   diagnosis?: Attempt['diagnosis'];
   hintUsed: boolean;
@@ -471,6 +473,7 @@ export function applyAnswer(
       ...(answer.diagnosis?.length && { diagnosis: answer.diagnosis }),
       hintUsed: answer.hintUsed,
       ...(answer.slip && { slip: true as const }),
+      ...(answer.misread && { misread: true as const }),
       ...(isEasy(answer) && { felt: 'easy' as const }),
       ...(hard && { felt: 'hard' as const }),
     },

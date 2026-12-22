@@ -57,6 +57,7 @@ function makeContent(count: number, perLevel = 8, tags: string[] = []): Content 
     lexicon: new Map(),
     exercises: new Map([...pools.values()].flat().map((e) => [e.id, e])),
     pools,
+    texts: new Map(),
   };
 }
 

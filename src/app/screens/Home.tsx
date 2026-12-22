@@ -21,7 +21,12 @@ export function Home() {
 
   return (
     <main className="page home">
-      <h1>Slovenčina</h1>
+      <div className="page-head">
+        <h1>Slovenčina</h1>
+        <a className="settings-link" href="#/nastavenia" aria-label="Nastavenia" title="Nastavenia">
+          ⚙
+        </a>
+      </div>
       {!canPractise ? (
         <section className="start">
           <p>Tu budeš opakovať pravidlá, ktoré si už cvičil v lekciách. Začni lekciou.</p>

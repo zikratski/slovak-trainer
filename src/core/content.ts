@@ -6,6 +6,8 @@ import {
   type Lesson,
   type Lexeme,
   LexemeSchema,
+  type ReadingText,
+  ReadingTextSchema,
   type Rule,
   RuleSchema,
 } from './schema';
@@ -28,6 +30,8 @@ export type Content = {
   exercises: ReadonlyMap<string, Exercise>;
   /** Exercises grouped by their main rule. */
   pools: ReadonlyMap<string, Exercise[]>;
+  /** Reading texts, in file order. */
+  texts: ReadonlyMap<string, ReadingText>;
 };
 
 /** Builds the in-memory content. Throws when a file does not fit its schema. */
@@ -38,6 +42,7 @@ export function parseContent(files: readonly { path: string; json: unknown }[]):
   const lexicon = new Map<string, Lexeme>();
   const exercises = new Map<string, Exercise>();
   const pools = new Map<string, Exercise[]>();
+  const texts = new Map<string, ReadingText>();
 
   for (const { path, json } of files) {
     if (path === 'curriculum.json') {
@@ -55,8 +60,11 @@ export function parseContent(files: readonly { path: string; json: unknown }[]):
         const ruleId = exercise.ruleIds[0]!;
         pools.set(ruleId, [...(pools.get(ruleId) ?? []), exercise]);
       }
+    } else if (path.startsWith('texts/')) {
+      const reading = ReadingTextSchema.parse(json);
+      texts.set(reading.id, reading);
     }
   }
   lessons.sort((a, b) => a.order - b.order);
-  return { topics, lessons, rules, lexicon, exercises, pools };
+  return { topics, lessons, rules, lexicon, exercises, pools, texts };
 }

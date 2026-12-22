@@ -354,13 +354,14 @@ function Result({
         })}
 
         {outcome !== 'correct' && (
-          <button
-            type="button"
-            className="slip"
-            onClick={() => void commitAnswer(db, content, { slip: true })}
-          >
-            Preklep – vedel som to
-          </button>
+          <div className="excuses">
+            <button type="button" onClick={() => void commitAnswer(db, content, { slip: true })}>
+              Preklep – vedel som to
+            </button>
+            <button type="button" onClick={() => void commitAnswer(db, content, { misread: true })}>
+              Nepochopil som úlohu – vedel som to
+            </button>
+          </div>
         )}
 
         {outcome === 'correct' ? (
